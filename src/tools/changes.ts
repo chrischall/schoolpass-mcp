@@ -46,6 +46,12 @@
  * **Activity changes** name their target by `activity` (name or id) or
  * `move_to_id`, resolved against the student's own activity list; dates
  * outside the activity's season are refused before any token.
+ *
+ * **Cancelling several occurrences of one series**
+ * (`schoolpass_cancel_dismissal_changes`) sends ONE `PUT
+ * v2/StudentChange/CancelStudentChangesSeries` in its single-occurrence form,
+ * listing exactly the previewed occurrence ids — never the whole-series form,
+ * which also wipes days a later change took over.
  */
 
 import {
@@ -62,7 +68,8 @@ import {
 import type { CallToolResult, McpServer, ServerContext } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AdType, ENDPOINTS, SchoolPassApiError, SchoolPassTimeoutError, StudentChangeType } from '../protocol.js';
-import type { SchoolPassClient } from '../client.js';
+import { buildCancelOccurrencesBody, type SchoolPassClient } from '../client.js';
+import { schoolToday } from '../dates.js';
 import { activityMeetsOn, inSpan, resolveActivity, type Activity } from '../activities.js';
 import { parseTimeOfDay, resolveEarlyDismissalCutoff, type EarlyDismissalCutoff } from '../cutoff.js';
 import { fenceConfirmationGate, spsUntrustedResult } from '../view.js';
@@ -1206,6 +1213,322 @@ export function registerChangeTools(server: McpServer, client: SchoolPassClient)
       // not evidence this one survived.
       const cleared = !after.some((e) => e.changeSeriesId === change.changeSeriesId);
       return spsUntrustedResult({ cancelled: true, cleared, response, before, after });
+    },
+  );
+
+  /** How far ahead `keep_dates` / `all` look for a series' remaining occurrences. */
+  const SERIES_HORIZON_DAYS = 400;
+
+  server.registerTool(
+    'schoolpass_cancel_dismissal_changes',
+    {
+      description:
+        'Cancel several dates of ONE existing change series (e.g. an activity or carpool change that repeats) ' +
+        'for a student in a single confirmed call, leaving the rest of the series alone. Give the series as ' +
+        'change_series_id (the changeSeriesId from schoolpass_get_calendar) and choose the dates EXACTLY ONE way: ' +
+        '`dates` — just these dates (each must be a date of the series, else NOT_IN_SERIES); `start_date` + ' +
+        '`end_date` — every occurrence in that inclusive range; `keep_dates` — every remaining occurrence (from ' +
+        'today, up to 400 days ahead) EXCEPT these, so "cancel series 29791 except 2027-01-07, 2027-02-04" is ' +
+        'keep_dates ["2027-01-07","2027-02-04"]; or `all: true` — every remaining occurrence. The preview lists ' +
+        'EVERY date that will be cancelled and every date that will be kept (with a warning when more than three ' +
+        'would be cancelled) and the exact request; one confirmation covers the whole cancel, which is ONE ' +
+        'request naming exactly those occurrences. Check every date with the parent before confirming. For one ' +
+        'date use schoolpass_cancel_dismissal_change. ' +
+        CONFIRM_NOTE +
+        ' Once confirmed it re-reads the calendar and reports each date as cancelled or still-present, and each ' +
+        'kept date as keptIntact or missing. If the request times out the result is cancelled:"unknown" — re-read ' +
+        'the calendar before trying again. The preview and result carry the series\' descriptions and calendar ' +
+        `entries; both come fenced. ${UNTRUSTED_DESCRIPTION_SUFFIX}`,
+      annotations: toolAnnotations({
+        title: 'Cancel several dismissal changes',
+        readOnly: false,
+        openWorld: true,
+        destructive: true,
+        idempotent: false,
+      }),
+      _meta: schoolMeta('change', {
+        aliases: ['cancel series', 'cancel all', 'cancel except', 'remove dates', 'cancel recurring change'],
+      }),
+      inputSchema: z.object({
+        student_id: z.number().int().positive().describe('Student id (schoolpass_list_students).'),
+        change_series_id: z
+          .number()
+          .int()
+          .positive()
+          .describe('The series to cancel dates of: the changeSeriesId from schoolpass_get_calendar.'),
+        dates: z
+          .array(IsoDate)
+          .min(1)
+          .optional()
+          .describe('Cancel exactly these dates (YYYY-MM-DD); every one must be a date of the series.'),
+        start_date: IsoDate.optional().describe('Range: first day (YYYY-MM-DD), inclusive. Needs end_date.'),
+        end_date: IsoDate.optional().describe('Range: last day (YYYY-MM-DD), inclusive. Needs start_date.'),
+        keep_dates: z
+          .array(IsoDate)
+          .min(1)
+          .optional()
+          .describe(
+            'Cancel every remaining occurrence of the series (from today, up to 400 days ahead) EXCEPT these dates.',
+          ),
+        all: z
+          .literal(true)
+          .optional()
+          .describe('true: cancel every remaining occurrence of the series (from today, up to 400 days ahead).'),
+        confirmToken: confirmTokenParam,
+      }),
+    },
+    async (args, ctx: ServerContext) => {
+      const MODES_HELP =
+        'Give exactly one of: dates; start_date + end_date; keep_dates; or all: true.';
+      const range = args.start_date !== undefined || args.end_date !== undefined;
+      const modes = [args.dates !== undefined, range, args.keep_dates !== undefined, args.all === true].filter(
+        Boolean,
+      ).length;
+      if (modes !== 1) {
+        throw new McpToolError(
+          modes === 0 ? 'No dates were selected to cancel.' : 'More than one way of selecting the dates was used.',
+          { hint: MODES_HELP },
+        );
+      }
+      if (range && (args.start_date === undefined || args.end_date === undefined)) {
+        throw new McpToolError('A range needs both start_date and end_date.', { hint: MODES_HELP });
+      }
+      if (range && args.end_date! < args.start_date!) {
+        throw new McpToolError(`end_date ${args.end_date} is before start_date ${args.start_date}.`, {
+          hint: MODES_HELP,
+        });
+      }
+
+      // Ownership first: the calendar route takes an arbitrary student id.
+      const student = await requireStudent(client, args.student_id);
+      const series = args.change_series_id;
+
+      let windowStart: string;
+      let windowEnd: string;
+      if (args.dates !== undefined) {
+        const sorted = [...args.dates].sort();
+        windowStart = sorted[0]!;
+        windowEnd = sorted.at(-1)!;
+      } else if (range) {
+        windowStart = args.start_date!;
+        windowEnd = args.end_date!;
+      } else {
+        windowStart = schoolToday();
+        windowEnd = addDays(windowStart, SERIES_HORIZON_DAYS);
+      }
+
+      // The series' occurrences in the window: its non-default entries that
+      // carry a changeId (= the pickupChangeId the cancel names), one per id,
+      // in date order.
+      const window = await readRange(args.student_id, windowStart, windowEnd);
+      const seen = new Set<number>();
+      const occurrences = window
+        .filter((e) => e.changeSeriesId === series && e.isDefault === false && e.changeId != null)
+        .filter((e) => (seen.has(e.changeId!) ? false : (seen.add(e.changeId!), true)))
+        .sort((a, b) => entryDate(a).localeCompare(entryDate(b)) || a.changeId! - b.changeId!);
+      if (occurrences.length === 0) {
+        throw new McpToolError(
+          `Change series ${series} has no occurrences for ${student.name} between ${windowStart} and ${windowEnd}.`,
+          { hint: 'Check the changeSeriesId with schoolpass_get_calendar for this student and those dates.' },
+        );
+      }
+      const uniq = (xs: string[]): string[] => [...new Set(xs)];
+      const seriesDates = uniq(occurrences.map(entryDate));
+
+      let cancelSet: (e: ChangeEntry) => boolean;
+      let keepDatesNotInSeries: string[] = [];
+      if (args.dates !== undefined) {
+        const wanted = new Set(args.dates);
+        const missing = [...wanted].filter((d) => !seriesDates.includes(d)).sort();
+        if (missing.length > 0) {
+          return structuredError({
+            code: 'NOT_IN_SERIES',
+            message:
+              `Change series ${series} does not include ${missing.join(', ')} for ${student.name}. Nothing was ` +
+              'cancelled and no confirmation was issued.',
+            dates: missing,
+            seriesDates,
+            suggestion: 'Pick dates from seriesDates (the series\' occurrences between the first and last date given).',
+          });
+        }
+        cancelSet = (e) => wanted.has(entryDate(e));
+      } else if (args.keep_dates !== undefined) {
+        const keep = new Set(args.keep_dates);
+        keepDatesNotInSeries = [...keep].filter((d) => !seriesDates.includes(d)).sort();
+        cancelSet = (e) => !keep.has(entryDate(e));
+      } else {
+        cancelSet = () => true;
+      }
+      const toCancel = occurrences.filter(cancelSet);
+      const toKeep = occurrences.filter((e) => !cancelSet(e));
+      const willCancel = uniq(toCancel.map(entryDate));
+      const willKeep = uniq(toKeep.map(entryDate));
+      if (toCancel.length === 0) {
+        return structuredError({
+          code: 'NOTHING_TO_CANCEL',
+          message:
+            `That selection keeps every occurrence of change series ${series} (${seriesDates.join(', ')}), so ` +
+            'there is nothing to cancel. Nothing was sent.',
+          seriesDates,
+        });
+      }
+
+      const pickupChangeIds = toCancel.map((e) => e.changeId!);
+      const identity = await client.getIdentity();
+      const memberId = identity.userId;
+      const body = buildCancelOccurrencesBody({
+        studentId: args.student_id,
+        pickupChangeIds,
+        memberId,
+        firstName: identity.firstName ?? '',
+        lastName: identity.lastName ?? '',
+      });
+      const willSend = {
+        method: 'PUT',
+        endpoint: ENDPOINTS.cancelChangeSeries,
+        query: { schoolCode: client.schoolCode },
+        body,
+      };
+      const descriptions = uniq(
+        occurrences.map((e) => e.description).filter((d): d is string => typeof d === 'string' && d !== ''),
+      );
+      const preview: Record<string, unknown> = {
+        ...(willCancel.length > 3
+          ? {
+              warning:
+                `This cancels ${willCancel.length} dates of change series ${series} for ${student.name}: ` +
+                `${willCancel.join(', ')}. Check every date before confirming.`,
+            }
+          : {}),
+        student,
+        changeSeriesId: series,
+        descriptions,
+        changeType: changeTypeName(occurrences[0]!.studentChangeType),
+        side: adTypeName(occurrences[0]!.adType),
+        willCancel,
+        willKeep,
+        counts: { cancel: willCancel.length, keep: willKeep.length },
+        ...(keepDatesNotInSeries.length > 0
+          ? {
+              keepDatesNotInSeries: {
+                dates: keepDatesNotInSeries,
+                warning:
+                  `${keepDatesNotInSeries.join(', ')} ${keepDatesNotInSeries.length === 1 ? 'is' : 'are'} not ` +
+                  `among the series' remaining occurrences (${windowStart} … ${windowEnd}), so there is nothing ` +
+                  'there to keep. Check the dates with the parent.',
+              },
+            }
+          : {}),
+        window: { start: windowStart, end: windowEnd },
+        willSend,
+      };
+
+      const boundArgs = (({ confirmToken: _token, ...rest }) => rest)(args);
+      const sortedIds = [...pickupChangeIds].sort((a, b) => a - b);
+      const gate = await requireConfirmationWithFallback(
+        ctx,
+        confirmationFromEnv({
+          action: 'schoolpass.dismissal_change.cancel_occurrences',
+          message: `Cancel ${willCancel.length} dates of change series ${series} for ${student.name}: ${willCancel.join(', ')}?`,
+          details: preview,
+          tool: 'schoolpass_cancel_dismissal_changes',
+          account: String(memberId),
+          args: boundArgs,
+          confirmToken: args.confirmToken,
+          subject: () => ({
+            target: `${args.student_id}/${series}/${sortedIds.join(',')}`,
+            revision: dayRevision(occurrences),
+            payload: willSend,
+            preview,
+          }),
+        }),
+      );
+      if (gate) return fenceConfirmationGate(gate);
+
+      const reReadAdvice =
+        `Re-read the calendar with schoolpass_get_calendar (${windowStart} … ${windowEnd}) to see which dates ` +
+        'were cancelled before trying again.';
+      let response: unknown;
+      try {
+        response = await client.cancelChangeOccurrences({ studentId: args.student_id, pickupChangeIds });
+      } catch (err) {
+        // Unknown, not failed: the PUT may have landed. A real rejection means
+        // it did not, and surfaces as an error.
+        if (!outcomeUnknown(err)) throw err;
+        return spsUntrustedResult({
+          cancelled: 'unknown',
+          verified: false,
+          changeSeriesId: series,
+          willCancel,
+          willKeep,
+          error: String(err),
+          note: `The request to SchoolPass timed out or was cancelled before it answered, so the dates MAY have been cancelled. ${reReadAdvice}`,
+        });
+      }
+
+      // From here the PUT succeeded: never throw.
+      let after: ChangeEntry[];
+      try {
+        after = await readRange(args.student_id, windowStart, windowEnd);
+      } catch (err) {
+        return spsUntrustedResult({
+          cancelled: true,
+          verified: false,
+          changeSeriesId: series,
+          willCancel,
+          willKeep,
+          response,
+          readError: String(err),
+          note: `SchoolPass accepted the cancel, but re-reading the calendar to verify it failed. ${reReadAdvice}`,
+        });
+      }
+      const presentIds = new Set(
+        after.filter((e) => e.isDefault === false && e.changeId != null).map((e) => e.changeId!),
+      );
+      const cancelledIds = new Set(pickupChangeIds);
+      const stillThere = (date: string): boolean =>
+        after.some(
+          (e) =>
+            e.isDefault === false &&
+            entryDate(e) === date &&
+            ((e.changeId != null && cancelledIds.has(e.changeId)) || e.changeSeriesId === series),
+        );
+      const dates = willCancel.map((date) => ({
+        date,
+        status: stillThere(date) ? ('still-present' as const) : ('cancelled' as const),
+      }));
+      const kept = willKeep.map((date) => ({
+        date,
+        status: toKeep.filter((e) => entryDate(e) === date).every((e) => presentIds.has(e.changeId!))
+          ? ('keptIntact' as const)
+          : ('missing' as const),
+      }));
+      const stillPresent = dates.filter((d) => d.status === 'still-present').map((d) => d.date);
+      const missing = kept.filter((k) => k.status === 'missing').map((k) => k.date);
+      const verified = stillPresent.length === 0 && missing.length === 0;
+      const notes: string[] = [];
+      if (stillPresent.length > 0) {
+        notes.push(`The calendar still shows the change on ${stillPresent.join(', ')} (it may lag). ${reReadAdvice}`);
+      }
+      if (missing.length > 0) {
+        notes.push(
+          `The kept date${missing.length === 1 ? '' : 's'} ${missing.join(', ')} no longer show${missing.length === 1 ? 's' : ''} ` +
+            'the change — check with schoolpass_get_calendar and re-submit with schoolpass_submit_dismissal_change if needed.',
+        );
+      }
+      if (verified) {
+        notes.push(`All ${willCancel.length} dates were cancelled` + (willKeep.length ? ` and all ${willKeep.length} kept dates are intact.` : '.'));
+      }
+      return spsUntrustedResult({
+        cancelled: true,
+        verified,
+        changeSeriesId: series,
+        dates,
+        kept,
+        response,
+        after: after.filter((e) => e.isDefault === false),
+        note: notes.join(' '),
+      });
     },
   );
 }

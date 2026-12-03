@@ -3,7 +3,7 @@
  *
  * SchoolPass records carry free text other people write — change notes,
  * pickupDropoffPerson, descriptions, carpool names, school configuration text —
- * and this server also holds two destructive write tools. So every tool whose
+ * and this server also holds three destructive write tools. So every tool whose
  * result can carry that text fences it with `@chrischall/mcp-utils`'
  * `untrustedResult` envelope AND says so up front in its description.
  *
@@ -83,7 +83,11 @@ const READS: { tool: string; args?: Record<string, unknown> }[] = [
   { tool: 'schoolpass_list_activities', args: { student_id: 11278 } },
 ];
 
-const WRITES = ['schoolpass_submit_dismissal_change', 'schoolpass_cancel_dismissal_change'];
+const WRITES = [
+  'schoolpass_submit_dismissal_change',
+  'schoolpass_cancel_dismissal_change',
+  'schoolpass_cancel_dismissal_changes',
+];
 
 /** Tools that return only the parent's own data or this server's own state. */
 const NOT_THIRD_PARTY = ['schoolpass_get_profile', 'schoolpass_healthcheck', 'schoolpass_whoami'];

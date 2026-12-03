@@ -422,6 +422,7 @@ describe('the view rollout, end to end', () => {
     // an id, a status — with nothing to strip and everything to keep.
     expect(withView).not.toContain('schoolpass_submit_dismissal_change');
     expect(withView).not.toContain('schoolpass_cancel_dismissal_change');
+    expect(withView).not.toContain('schoolpass_cancel_dismissal_changes');
     await h.close();
   });
 });

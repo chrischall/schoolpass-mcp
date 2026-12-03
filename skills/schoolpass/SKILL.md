@@ -65,6 +65,7 @@ email/password/school-code — never retry with a guess.
 | `schoolpass_list_activities(student_id)` | The activities (aftercare, clubs, sports) this student can be dismissed to, with ids, meeting weekdays, season span and times. Per student. Pass an activity's id as `move_to_id` (or its name as `activity`) with `change_type: "activity"`. Only meeting WEEKDAYS are exposed, not specific dates (e.g. a monthly meeting) — confirm exact dates with the parent. Activities are not dismissal locations. |
 | `schoolpass_submit_dismissal_change(student_id, date, change_type, …, confirmToken?)` | Submit a dismissal/arrival change (absent, early dismissal, late arrival, move to carpool/bus/location). CONFIRM-GATED: a client that can show a prompt gets one (unless `MCP_CONFIRM_ELICITATION=off`); otherwise the first call makes no change and returns a preview (the child by name, the date, the change, the exact request) plus a `confirmToken`, and only a repeat call with that token submits. Once submitted it re-reads the calendar to prove it landed (`verified:true`). `verified:false` means it WAS submitted but the re-read didn't confirm it; `submitted:"unknown"` means the request timed out and MAY have landed — in both cases never resubmit; re-read the calendar. |
 | `schoolpass_cancel_dismissal_change(student_id, date, change_series_id?, confirmToken?)` | Cancel a change for a date, returning it to default. CONFIRM-GATED the same way; the token is bound to the previewed change. |
+| `schoolpass_cancel_dismissal_changes(student_id, change_series_id, dates? \| start_date+end_date? \| keep_dates? \| all?, confirmToken?)` | Cancel several dates of ONE change series in one request. Select exactly one way: `dates` (each must be a date of the series, else `NOT_IN_SERIES`), an inclusive `start_date`/`end_date` range, `keep_dates` (cancel every remaining occurrence from today EXCEPT these — "cancel series 29791 except 2027-01-07"), or `all: true`. CONFIRM-GATED; the preview lists EVERY date it will cancel and keep — read them all to the parent. The result reports each date `cancelled`/`still-present` and each kept date `keptIntact`/`missing`; `cancelled:"unknown"` means it timed out — re-read the calendar before retrying. |
 
 ## Response shape (`view`)
 
@@ -118,8 +119,8 @@ The other four tools take no `view`:
   code. There is no un-projected payload left underneath for a media rule to
   act on, so a `view` here would be a parameter that decides nothing, which is
   worse than none.
-- **`schoolpass_submit_dismissal_change` and
-  `schoolpass_cancel_dismissal_change`** are writes. A write's response is a
+- **`schoolpass_submit_dismissal_change`, `schoolpass_cancel_dismissal_change`
+  and `schoolpass_cancel_dismissal_changes`** are writes. A write's response is a
   receipt — a preview, or a status plus the calendar re-read that proves the
   change landed — with nothing to strip and everything to keep.
 - **`schoolpass_healthcheck`** answers reachability and auth, separately, and
@@ -157,8 +158,9 @@ On an mcp-host gateway with context groups on, this server is a member of the
 - **Parent scope only.** A parent token cannot reach admin routes (visitor
   management, carline operations, reports, bus routing); those return `403` with
   a hint saying so.
-- **Writes are confirm-gated.** `schoolpass_submit_dismissal_change` and
-  `schoolpass_cancel_dismissal_change` change a child's real dismissal. On a
+- **Writes are confirm-gated.** `schoolpass_submit_dismissal_change`,
+  `schoolpass_cancel_dismissal_change` and `schoolpass_cancel_dismissal_changes`
+  change a child's real dismissal. On a
   client without MCP elicitation the first call makes no change and returns a
   preview plus a `confirmToken` — always show the user the preview and get
   explicit approval before calling again with the token. The token is

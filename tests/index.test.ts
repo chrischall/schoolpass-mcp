@@ -18,6 +18,7 @@ const EXPECTED_TOOLS = [
   'schoolpass_list_activities',
   'schoolpass_submit_dismissal_change',
   'schoolpass_cancel_dismissal_change',
+  'schoolpass_cancel_dismissal_changes',
 ].sort();
 
 /** Apply every registrar with a no-credential client (registration does no I/O). */

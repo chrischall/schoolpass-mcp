@@ -284,3 +284,5 @@ Returns `200` with an empty body.
 
 `DELETE studentchange/DeleteMobileChange` (see "Writes") still removes a single
 date and remains valid; the bulk call above is preferred for more than one.
+`schoolpass_cancel_dismissal_changes` uses the bulk call, always in its
+single-occurrence form with exactly the previewed occurrence ids.

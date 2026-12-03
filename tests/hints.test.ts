@@ -86,6 +86,7 @@ const EXPECTED_INTENT: Record<string, string> = {
   schoolpass_list_activities: 'lookup',
   schoolpass_submit_dismissal_change: 'change',
   schoolpass_cancel_dismissal_change: 'change',
+  schoolpass_cancel_dismissal_changes: 'change',
 };
 
 describe('_meta.mint on every served tool', () => {

@@ -89,6 +89,10 @@
     {
       "name": "schoolpass_cancel_dismissal_change",
       "description": "Cancel a dismissal change, back to the default (confirm-gated: preview plus a confirm token)."
+    },
+    {
+      "name": "schoolpass_cancel_dismissal_changes",
+      "description": "Cancel several dates of one change series in one call: chosen dates, a range, all, or all except some (confirm-gated)."
     }
   ],
   "user_config": {

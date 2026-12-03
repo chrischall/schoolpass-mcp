@@ -14,7 +14,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
  * (chrischall/fleet-audit#894). SchoolPass records carry free text that other
  * people write — change notes, pickup/drop-off names, descriptions, carpool
  * and dismissal-location names, school configuration text — and this server
- * also holds two destructive write tools, so that text is fenced as data.
+ * also holds three destructive write tools, so that text is fenced as data.
  */
 export const SPS_UNTRUSTED_NOTE =
   'Change notes, pickup/drop-off names, descriptions, carpool and location names and school configuration ' +
