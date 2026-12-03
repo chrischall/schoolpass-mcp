@@ -1,0 +1,16 @@
+{
+  "_source": "PUT v2/StudentChange/CancelStudentChangesSeries request body as the app sends it (whole-series form; redacted)",
+  "studentId": 11090,
+  "pickupChangeId": 82448,
+  "lastModifiedId": 15348,
+  "firstName": "Pat",
+  "lastName": "Example",
+  "notes": "",
+  "description": null,
+  "days": null,
+  "recurWeeksDescription": null,
+  "dateTo": null,
+  "dateFrom": null,
+  "isSingleOccurrence": false,
+  "selectedPickupChangeIds": []
+}

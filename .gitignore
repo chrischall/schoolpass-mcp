@@ -14,3 +14,6 @@ coverage/
 *.jsonl
 *.curl
 
+
+captures/
+*.flows

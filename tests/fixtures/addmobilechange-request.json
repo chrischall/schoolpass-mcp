@@ -1,0 +1,19 @@
+{
+  "_source": "POST studentchange/addmobilechange request body as the app sends it (expanded to every Thursday; redacted)",
+  "studentId": 11090,
+  "moveToId": 8896,
+  "changeType": 5,
+  "adType": 1,
+  "dateSet": {
+    "dates": null,
+    "startDate": "2026-09-23T00:00:00Z",
+    "endDate": "2027-06-04T00:00:00Z",
+    "daysOfWeek": [
+      4
+    ],
+    "recurringWeeks": 1
+  },
+  "timeOfDay": "0:00",
+  "pickupDropoffPerson": "",
+  "willReturn": false
+}
