@@ -1,0 +1,71 @@
+{
+  "_source": "GET v2/studentchange/viewstudentchangesseries (live capture; redacted)",
+  "data": [
+    {
+      "notes": "",
+      "lastModifiedDate": "December 02th, 2026 -  22:19 PM",
+      "changeDate": "December 03th 2026",
+      "description": "12:00 AM",
+      "lastModifiedBy": "Pat Example",
+      "pickupChangeId": 82420,
+      "willReturn": false,
+      "pickupDropOffPerson": "",
+      "changeDay": "Thursday"
+    },
+    {
+      "notes": "",
+      "lastModifiedDate": "December 02th, 2026 -  22:19 PM",
+      "changeDate": "January 07th 2027",
+      "description": "12:00 AM",
+      "lastModifiedBy": "Pat Example",
+      "pickupChangeId": 82425,
+      "willReturn": false,
+      "pickupDropOffPerson": "",
+      "changeDay": "Thursday"
+    },
+    {
+      "notes": "",
+      "lastModifiedDate": "December 02th, 2026 -  22:19 PM",
+      "changeDate": "February 04th 2027",
+      "description": "12:00 AM",
+      "lastModifiedBy": "Pat Example",
+      "pickupChangeId": 82429,
+      "willReturn": false,
+      "pickupDropOffPerson": "",
+      "changeDay": "Thursday"
+    },
+    {
+      "notes": "",
+      "lastModifiedDate": "December 02th, 2026 -  22:19 PM",
+      "changeDate": "March 04th 2027",
+      "description": "12:00 AM",
+      "lastModifiedBy": "Pat Example",
+      "pickupChangeId": 82433,
+      "willReturn": false,
+      "pickupDropOffPerson": "",
+      "changeDay": "Thursday"
+    },
+    {
+      "notes": "",
+      "lastModifiedDate": "December 02th, 2026 -  22:19 PM",
+      "changeDate": "April 08th 2027",
+      "description": "12:00 AM",
+      "lastModifiedBy": "Pat Example",
+      "pickupChangeId": 82438,
+      "willReturn": false,
+      "pickupDropOffPerson": "",
+      "changeDay": "Thursday"
+    },
+    {
+      "notes": "",
+      "lastModifiedDate": "December 02th, 2026 -  22:19 PM",
+      "changeDate": "May 13th 2027",
+      "description": "12:00 AM",
+      "lastModifiedBy": "Pat Example",
+      "pickupChangeId": 82443,
+      "willReturn": false,
+      "pickupDropOffPerson": "",
+      "changeDay": "Thursday"
+    }
+  ]
+}

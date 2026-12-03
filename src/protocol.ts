@@ -136,6 +136,13 @@ export const ENDPOINTS = {
   cutoffTimes: 'v1/admin/cutofftimes',
   studentChange: 'studentchange',
   deleteStudentChange: 'studentchange/DeleteMobileChange',
+  /** The activities a student may be moved to (query `studentid`, `forparents=True`). */
+  activitiesForStudent: 'activity/getactivitiesforstudent',
+  /**
+   * Bulk cancel. Only ever sent with `isSingleOccurrence: true` + explicit
+   * `selectedPickupChangeIds`; `false` wipes the whole series.
+   */
+  cancelChangeSeries: 'v2/StudentChange/CancelStudentChangesSeries',
 } as const;
 
 /**

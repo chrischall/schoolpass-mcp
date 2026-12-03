@@ -30,7 +30,7 @@ async function advertisedAnnotations(): Promise<Record<string, Ann | undefined>>
 
 describe('tool annotations', () => {
   it('covers the full surface (guards against a registrar being dropped)', async () => {
-    expect(Object.keys(await advertisedAnnotations())).toHaveLength(11);
+    expect(Object.keys(await advertisedAnnotations())).toHaveLength(13);
   });
 
   it('sets an explicit boolean readOnlyHint on every tool', async () => {
@@ -61,15 +61,16 @@ describe('tool annotations', () => {
     expect(closed).toEqual([]);
   });
 
-  it('holds the write set at exactly the two confirm-gated dismissal tools', async () => {
-    // Both reach the school (a submitted change lands in front of dismissal
-    // staff; a cancel deletes a child's real arrangement), so neither has an
-    // inverse that can un-notify anyone: both stay destructive.
+  it('holds the write set at exactly the three confirm-gated dismissal tools', async () => {
+    // All reach the school (a submitted change lands in front of dismissal
+    // staff; a cancel deletes a child's real arrangement), so none has an
+    // inverse that can un-notify anyone: all stay destructive.
     const writes = Object.entries(await advertisedAnnotations())
       .filter(([, a]) => a?.readOnlyHint === false)
       .map(([name, a]) => [name, a?.destructiveHint]);
     expect(writes.sort()).toEqual([
       ['schoolpass_cancel_dismissal_change', true],
+      ['schoolpass_cancel_dismissal_changes', true],
       ['schoolpass_submit_dismissal_change', true],
     ]);
   });

@@ -5,7 +5,8 @@ reverse-engineered fleet repos, SchoolPass publishes an OpenAPI/Swagger spec, so
 most shapes come from there; the auth-response envelope and the parent tool
 shapes are additionally verified against a live parent account (see
 `scripts/live-check.mjs`). Every read tool's endpoint is confirmed live against a
-real parent account (school 1183); only the deferred write path is unimplemented.
+real parent account (school 1183), and so is every write path this server uses
+(see "Writes" and "Activities, multi-date changes, and series cancel" below).
 
 ## Topology
 
@@ -74,7 +75,7 @@ real parent account (school 1183); only the deferred write path is unimplemented
 
 ## Parent-scoped endpoints this server uses
 
-All are `GET` and take the `AppCode` header. The parent endpoints take a
+The reads below are all `GET`; every call takes the `AppCode` header. The parent endpoints take a
 `memberId` = the parent's `user.internalId`; `parent/getstudents` 500s without
 it, so this server always passes it.
 
@@ -87,6 +88,22 @@ it, so this server always passes it.
 | `PickupChange/GetChanges` | `studentId, date` | Array of pickup/dismissal changes for a student on a date (empty when none pending). Verified live. |
 | `dismissal/getDismissalLocations` | — | Array of `DismissalLocation` (id, name, locationTypeId, pickupAreaId, dismissalSessionTimeId). Verified live. |
 | `SchoolInfo/GetBasicSchoolInfo` | `schoolCode` | Basic school info: `name`, `phone`, `vehicleIdMethod`, `carpoolType`, image-availability flags (needs bearer). Verified live. |
+| `activity/getactivitiesforstudent` | `studentid, forparents=True` | The activities (aftercare, clubs, sports) a student may be moved to: `id` (the Activity change's `moveToId`), `name`, meeting-weekday flags, season span, times. Per student; cached per student for the process. Used by `schoolpass_list_activities`, activity submits, and the calendar's brief-view activity names. Verified live. |
+| `v1/admin/cutofftimes` | `schoolCode` | Per-weekday early-pickup cutoff (see "Writes"). Admin path, parent-readable. Verified live. |
+
+The writes this server uses (each confirm-gated, each verified live):
+
+| Endpoint | Method | Used by |
+|----------|--------|---------|
+| `studentchange` | `POST` | `schoolpass_submit_dismissal_change` — one single-day request per date. |
+| `studentchange/DeleteMobileChange` | `DELETE` | `schoolpass_cancel_dismissal_change` — one date. |
+| `v2/StudentChange/CancelStudentChangesSeries` | `PUT` | `schoolpass_cancel_dismissal_changes` — always `isSingleOccurrence: true` with explicit `selectedPickupChangeIds`; never the whole-series form. |
+
+Documented below but deliberately **not** used: `studentchange/addmobilechange`
+(expands an Activity change over the activity's whole schedule),
+`studentchange/mobilechange` and `v2/studentchange/viewstudentchangesseries`
+(series reads; the calendar's `changeId`/`changeSeriesId` are enough), and
+`PickupChange/revertToCarpool` (500s for a parent account).
 
 Parent authorization for each of these is confirmed live (school 1183) — the API
 exposes far more (visitor management, carline ops, reports, bus routing), but a
@@ -129,7 +146,7 @@ mirrors the app's own `createSubmitPayload` exactly:
 Traps, each observed live:
 - `modifiedBy` (= the parent's `user.internalId`) is required and must equal the
   `parentMemberId` query param — omitting it 500s.
-- `dateSet.dates` must be **empty**; the day is selected by the single-day
+- On `POST studentchange`, `dateSet.dates` must be **empty**; the day is selected by the single-day
   `startDate`/`endDate` range filtered by `daysOfWeek`. An empty `daysOfWeek`
   400s ("Date range does not produce any dates"); a populated `dates` 500s.
 - `daysOfWeek` entries are **numeric day ids** (Monday=1 … Sunday=7), not the
@@ -151,9 +168,9 @@ Traps, each observed live:
   change has been captured live**, so whether a bus move requires a stop id, and
   what id space it uses, is UNVERIFIED. The `bus_stop_id` tool argument passes
   straight through; treat a bus move as unproven until one is captured.
-- `moveToId` is enforced by the submit tool for `carpool` and `bus` — the two
-  the notes above name explicitly. `activity` is left optional because no
-  capture confirms it needs one, and a wrong refusal is as bad as a wrong write.
+- `moveToId` is enforced by the submit tool for `carpool`, `bus` and `activity`
+  — an Activity change's `moveToId` is the activity id from
+  `activity/getactivitiesforstudent` (see "Activities" below).
 
 **Early-dismissal cutoff — `GET v1/admin/cutofftimes`** (query `schoolCode`).
 Despite the admin path a parent token reads it (verified live, school 1183,
@@ -193,3 +210,96 @@ the cancel tool takes an optional `change_series_id` and REFUSES an ambiguous
 date rather than deleting whichever entry happens to come first. Verified: deleting the created change
 restored the day to all-default. (`PickupChange/revertToCarpool` returns 500 for
 this account and is not used.)
+
+## Activities, multi-date changes, and series cancel — verified live 2026-12-02
+
+Captured from the iOS parent app (`com.schoolpass.psa` 26.40.0) through
+mitmproxy, then exercised directly against the live account (school 1183). The
+app does not pin certificates. Redacted copies of the captured bodies live in
+`tests/fixtures/` (`activities-*.json`, `mobilechange-series.json`,
+`view-series.json`, `cancel-series-request.json`, `addmobilechange-request.json`).
+
+### Enums
+
+| Field | Values |
+|-------|--------|
+| `changeType` / `studentChangeType` | Absent=1, LateArrival=2, EarlyDismissal=3, Carpool=4, Activity=5, Bus=6 |
+| `adType` | Arrival=2, Departure=3, Both=4 (the app's own `addmobilechange` sent `1` for a departure and the server stored `3`; this server always sends `3`) |
+| `userType` | Parent=3 (see Auth) |
+| `activityGroupId` | 1 = Aftercare Program, 2 = Sport, 3 = General — matched against the web portal's grouping; `activityGroupName` comes back `null` |
+
+### `GET activity/getactivitiesforstudent` — the activity dropdown
+
+Query `studentid`, `forparents=True`. Returns the activities **this student**
+may be moved to (the list is per student: one account saw 11, its sibling 4).
+Each element: `id` (the `moveToId` for an Activity change), `name`,
+`description`, `startDate`/`endDate` (ISO, school-year span), `dateMon` …
+`dateFri` (booleans — the activity's meeting weekdays), `activityStartTime` /
+`activityEndTime` (`"3:15 PM"`), `activityGroupId`, `active`, `cancelDate`,
+`allowOccasionalUse`, `isForSchoolYear`, and more. Specific meeting dates (e.g.
+"first Thursday of the month") are **not** exposed — only weekdays.
+
+Activities do **not** appear in `dismissal/getDismissalLocations`.
+
+### Creating: two endpoints, very different behaviour
+
+- **`POST studentchange`** (what this server uses; body in "Writes" above) with a
+  single-day range creates **exactly that day**, also for an Activity change.
+  Verified: a Wednesday-only activity created on 2027-03-10 produced one entry
+  (one new `changeSeriesId`), with the activity's other Wednesdays untouched.
+- **`POST studentchange/addmobilechange`** (what the app uses) **expands an
+  Activity change over the activity's whole schedule** — every meeting weekday
+  from the requested start through the activity's `endDate`. It honours
+  neither `dateSet.dates`, nor the request's `endDate`, nor an empty
+  `daysOfWeek`: a request listing six explicit dates with `daysOfWeek: []` and
+  `endDate` 2027-05-13 created 27 Thursdays through 2027-06-03. **Never use it.**
+- **A new change takes over any existing change on the same day.** When the app's
+  every-Thursday create ran, a pre-existing six-date series for the same
+  activity disappeared: its days now belonged to the new series, so cancelling
+  the new series wiped all six. Any multi-day write must check every target day
+  for existing changes first.
+
+### Reading a series
+
+- `GET studentchange/mobilechange?schoolCode&changeSeriesId&adType` → the series
+  as a create-shaped body. `dateSet.dates` holds the dates the series **still
+  has** (after cancellations); `dateSet.recurringDates` is the full original
+  expansion; `recurringWeeks` is the week interval; `overwriteChanges: true`.
+- `GET v2/studentchange/viewstudentchangesseries?schoolcode&pickupChangeId` → one
+  row per remaining occurrence: `{ pickupChangeId, changeDate ("December 03th
+  2026"), changeDay, notes, lastModifiedBy, … }`.
+- A calendar entry's `changeId` **is** the occurrence's `pickupChangeId`.
+
+### `PUT v2/StudentChange/CancelStudentChangesSeries` — bulk cancel
+
+Query `schoolCode`. Body (as the app sends it):
+
+```jsonc
+{
+  "studentId": 11090,
+  "pickupChangeId": 82448,        // any occurrence of the series (calendar changeId)
+  "lastModifiedId": 15348,        // parent member id
+  "firstName": "…", "lastName": "…",  // the parent's name
+  "notes": "", "description": null, "days": null, "recurWeeksDescription": null,
+  "dateTo": null, "dateFrom": null,
+  "isSingleOccurrence": false,    // false → cancel the WHOLE series
+  "selectedPickupChangeIds": []
+}
+```
+
+Returns `200` with an empty body.
+
+- `isSingleOccurrence: false` cancels **every** occurrence of the series that
+  `pickupChangeId` belongs to.
+- `isSingleOccurrence: true` with `selectedPickupChangeIds: [ids…]` cancels
+  **exactly those occurrences** and leaves the rest of the series alone.
+  Verified with one id and then twenty ids in a single call; the six unlisted
+  occurrences survived both.
+- As with every write, `200` is not proof. Re-read the calendar.
+
+### Cancelling one date
+
+`DELETE studentchange/DeleteMobileChange` (see "Writes") still removes a single
+date and remains valid; the bulk call above is preferred for more than one.
+`schoolpass_cancel_dismissal_changes` uses the bulk call, always in its
+single-occurrence form with exactly the previewed occurrence ids.

@@ -3,8 +3,8 @@
   "name": "schoolpass-mcp",
   "display_name": "SchoolPass",
   "version": "1.1.2",
-  "description": "SchoolPass parent tools — students, calendar, pickup changes, drivers, and confirm-gated dismissal changes",
-  "long_description": "Talks to the SchoolPass REST API used by the SchoolPass web and mobile apps, authenticating with your own parent account email and password against your school's regional API host. Read tools cover your linked students, the parent profile, authorized pickup drivers, each student's arrival & dismissal calendar, pending pickup changes, the school's dismissal locations, and basic school info. Also submits and cancels dismissal/arrival changes, confirm-gated: the first call returns a preview naming the child plus a single-use confirm token, and only a repeat call with that token writes. Parent-scoped.",
+  "description": "SchoolPass parent tools — students, calendar, pickup changes, drivers, activities, and confirm-gated dismissal changes on one or many dates",
+  "long_description": "Talks to the SchoolPass REST API used by the SchoolPass web and mobile apps, authenticating with your own parent account email and password against your school's regional API host. Read tools cover your linked students, the parent profile, authorized pickup drivers, each student's arrival & dismissal calendar, pending pickup changes, the school's dismissal locations, each student's activities (aftercare, clubs, sports), and basic school info. Also submits dismissal/arrival changes on one date, a list of dates, or a weekly recurrence (each date its own single-day change, never the app's schedule-wide activity expansion), cancels one date, and cancels several dates of a change series at once (chosen dates, a range, all, or all except some). Every write is confirm-gated: the first call returns a preview naming the child and listing every date, plus a single-use confirm token, and only a repeat call with that token writes. Parent-scoped.",
   "author": {
     "name": "Claude Code (AI)",
     "url": "https://www.anthropic.com/claude"
@@ -64,7 +64,7 @@
     },
     {
       "name": "schoolpass_get_calendar",
-      "description": "A student's arrival and dismissal calendar over a date range."
+      "description": "A student's arrival and dismissal calendar over a date range; the brief view names the activity on a changed activity day."
     },
     {
       "name": "schoolpass_list_pickup_changes",
@@ -79,12 +79,20 @@
       "description": "Basic school info and per-school config."
     },
     {
+      "name": "schoolpass_list_activities",
+      "description": "The activities (aftercare, clubs, sports) a student can be dismissed to, with ids and meeting weekdays."
+    },
+    {
       "name": "schoolpass_submit_dismissal_change",
-      "description": "Submit a dismissal or arrival change (confirm-gated: preview plus a single-use confirm token)."
+      "description": "Submit a dismissal or arrival change on one date, a list of dates, or a recurrence (confirm-gated: the preview lists every date, plus a single-use confirm token)."
     },
     {
       "name": "schoolpass_cancel_dismissal_change",
       "description": "Cancel a dismissal change, back to the default (confirm-gated: preview plus a confirm token)."
+    },
+    {
+      "name": "schoolpass_cancel_dismissal_changes",
+      "description": "Cancel several dates of one change series in one call: chosen dates, a range, all, or all except some (confirm-gated)."
     }
   ],
   "user_config": {

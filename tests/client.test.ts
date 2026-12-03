@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SchoolPassClient } from '../src/client.js';
+import { SchoolPassClient, buildCancelOccurrencesBody } from '../src/client.js';
 import { SchoolPassApiError, type FetchLike } from '../src/protocol.js';
 import { SchoolPassConfigError, resolveConfig } from '../src/config.js';
 import { createSessionCache, type CachedSession } from '../src/session-cache.js';
@@ -246,6 +246,92 @@ describe('SchoolPassClient.request', () => {
     expect(url).toContain('ChangeSeriesId=27074');
     expect(url).toContain('ADType=4');
     expect(url).toContain('dt=2026-09-14');
+  });
+
+  it('getActivities queries the student activity list and normalizes it', async () => {
+    const { fetchImpl, dataCalls } = scriptedFetch(() =>
+      new Response(
+        JSON.stringify([
+          { id: 8896, name: 'HOSA', description: 'HOSA Meeting', dateThu: true, activityGroupId: 3,
+            startDate: '2026-09-23T00:00:00', endDate: '2027-06-04T00:00:00', active: true },
+        ]),
+        { status: 200 },
+      ),
+    );
+    const client = new SchoolPassClient({ env, fetchImpl });
+    const list = await client.getActivities(11090);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: 8896, daysOfWeek: [4], group: 'General', startDate: '2026-09-23' });
+    const { url, init } = dataCalls[0]!;
+    expect(init.method).toBe('GET');
+    expect(url).toContain('/api/activity/getactivitiesforstudent?');
+    expect(url).toContain('studentid=11090');
+    expect(url).toContain('forparents=True');
+  });
+
+  it('getActivities caches per student; a failure is not cached', async () => {
+    let hits = 0;
+    const { fetchImpl, dataCalls } = scriptedFetch(() => {
+      hits += 1;
+      return hits === 1
+        ? new Response('boom', { status: 500 })
+        : new Response(JSON.stringify([{ id: 1, name: 'Chess' }]), { status: 200 });
+    });
+    const client = new SchoolPassClient({ env, fetchImpl });
+    await expect(client.getActivities(7)).rejects.toBeInstanceOf(SchoolPassApiError);
+    const first = await client.getActivities(7);
+    const second = await client.getActivities(7);
+    expect(second).toBe(first);
+    expect(dataCalls).toHaveLength(2);
+    await client.getActivities(8);
+    expect(dataCalls).toHaveLength(3);
+    expect(dataCalls[2]!.url).toContain('studentid=8');
+  });
+
+  it('cancelChangeOccurrences PUTs the single-occurrence bulk cancel and accepts an empty 200', async () => {
+    const { fetchImpl, dataCalls } = scriptedFetch(() => new Response(null, { status: 200 }));
+    const client = new SchoolPassClient({ env, fetchImpl });
+    const result = await client.cancelChangeOccurrences({ studentId: 11090, pickupChangeIds: [82448, 82449] });
+    expect(result).toBe('');
+    const { url, init } = dataCalls[0]!;
+    expect(init.method).toBe('PUT');
+    expect(url).toContain('/api/v2/StudentChange/CancelStudentChangesSeries?');
+    expect(url).toContain('schoolCode=1183');
+    expect(JSON.parse(init.body as string)).toEqual({
+      studentId: 11090,
+      pickupChangeId: 82448,
+      lastModifiedId: 5,
+      firstName: '',
+      lastName: '',
+      notes: '',
+      description: null,
+      days: null,
+      recurWeeksDescription: null,
+      dateTo: null,
+      dateFrom: null,
+      isSingleOccurrence: true,
+      selectedPickupChangeIds: [82448, 82449],
+    });
+  });
+
+  it('cancelChangeOccurrences sends the parent name from the identity', async () => {
+    const fetchImpl: FetchLike = async (url, init) => {
+      if (url.includes('Auth/users')) {
+        return new Response(
+          JSON.stringify([{ userId: 5, userType: 3, firstName: 'Pat', lastName: 'Example' }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes('Auth/token')) {
+        return new Response(JSON.stringify({ access_token: jwt(futureExp()), refresh_token: 'r1' }), { status: 200 });
+      }
+      bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
+      return new Response('', { status: 200 });
+    };
+    const bodies: Record<string, unknown>[] = [];
+    const client = new SchoolPassClient({ env, fetchImpl });
+    await client.cancelChangeOccurrences({ studentId: 1, pickupChangeIds: [9] });
+    expect(bodies[0]).toMatchObject({ firstName: 'Pat', lastName: 'Example', lastModifiedId: 5 });
   });
 
   it('falls back to a full re-login when the refresh path is dead', async () => {
@@ -833,5 +919,29 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
     const manager = (client as unknown as { tokens: { getAccessToken(): Promise<string> } }).tokens;
     await expect(manager.getAccessToken()).rejects.toBe(rejected);
     expect(attempts).toBe(2);
+  });
+});
+
+describe('buildCancelOccurrencesBody', () => {
+  it('matches the captured app body shape, in single-occurrence form', () => {
+    const captured = JSON.parse(
+      readFileSync(join(import.meta.dirname, 'fixtures', 'cancel-series-request.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    delete captured['_source'];
+    const body = buildCancelOccurrencesBody({
+      studentId: 11090,
+      pickupChangeIds: [82448],
+      memberId: 15348,
+      firstName: 'Pat',
+      lastName: 'Example',
+    });
+    expect(Object.keys(body).sort()).toEqual(Object.keys(captured).sort());
+    expect(body).toEqual({ ...captured, isSingleOccurrence: true, selectedPickupChangeIds: [82448] });
+  });
+
+  it('throws on an empty id list rather than produce a whole-series cancel', () => {
+    expect(() =>
+      buildCancelOccurrencesBody({ studentId: 1, pickupChangeIds: [], memberId: 5, firstName: '', lastName: '' }),
+    ).toThrow(/at least one/i);
   });
 });

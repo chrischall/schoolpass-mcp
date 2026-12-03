@@ -27,6 +27,7 @@ import {
   refreshToken as refreshTokens,
   type SchoolPassIdentity,
 } from './auth.js';
+import { normalizeActivities, type Activity } from './activities.js';
 import { resolveConfig, type SchoolPassConfig } from './config.js';
 import {
   ENDPOINTS,
@@ -59,6 +60,43 @@ function credentialFingerprint(config: SchoolPassConfig): string {
     .digest('hex');
 }
 
+/**
+ * Body for `PUT v2/StudentChange/CancelStudentChangesSeries`, in the app's exact
+ * shape (`tests/fixtures/cancel-series-request.json`) but ALWAYS the
+ * single-occurrence form: `isSingleOccurrence: true` with the explicit
+ * `selectedPickupChangeIds` cancels exactly those occurrences. The `false` form
+ * cancels the whole series the anchor id belongs to — including days a later
+ * change took over — so this builder can never produce it, and refuses an
+ * empty id list rather than send an anchor with nothing selected.
+ */
+export function buildCancelOccurrencesBody(args: {
+  studentId: number;
+  pickupChangeIds: number[];
+  memberId: number;
+  firstName: string;
+  lastName: string;
+}): Record<string, unknown> {
+  const ids = [...args.pickupChangeIds];
+  if (ids.length === 0) {
+    throw new Error('buildCancelOccurrencesBody needs at least one pickupChangeId.');
+  }
+  return {
+    studentId: args.studentId,
+    pickupChangeId: ids[0],
+    lastModifiedId: args.memberId,
+    firstName: args.firstName,
+    lastName: args.lastName,
+    notes: '',
+    description: null,
+    days: null,
+    recurWeeksDescription: null,
+    dateTo: null,
+    dateFrom: null,
+    isSingleOccurrence: true,
+    selectedPickupChangeIds: ids,
+  };
+}
+
 export interface SchoolPassClientOptions {
   /** Injectable fetch (tests). */
   fetchImpl?: FetchLike;
@@ -85,6 +123,8 @@ export class SchoolPassClient {
    * healthcheck poller, or any later tool call re-ran the login each time.
    */
   private rejection: { error: SchoolPassAuthRejectedError; fingerprint: string } | undefined;
+  /** Per-student activity lists. Only successful reads are cached. */
+  private readonly activitiesCache = new Map<number, Activity[]>();
 
   constructor(opts: SchoolPassClientOptions = {}) {
     this.fetchImpl = opts.fetchImpl;
@@ -339,6 +379,42 @@ export class SchoolPassClient {
         ADType: args.adType,
         dt: args.date,
       },
+    });
+  }
+
+  /**
+   * The activities this student may be moved to (`GET
+   * activity/getactivitiesforstudent`), normalized. Cached per student for the
+   * life of this client; a failed read is not cached.
+   */
+  async getActivities(studentId: number): Promise<Activity[]> {
+    const cached = this.activitiesCache.get(studentId);
+    if (cached) return cached;
+    const raw = await this.get(ENDPOINTS.activitiesForStudent, { studentid: studentId, forparents: 'True' });
+    const list = normalizeActivities(raw);
+    this.activitiesCache.set(studentId, list);
+    return list;
+  }
+
+  /**
+   * Cancel exactly the given occurrences (`PUT
+   * v2/StudentChange/CancelStudentChangesSeries`, single-occurrence form). A
+   * calendar entry's `changeId` is its `pickupChangeId`. The server answers
+   * `200` with an empty body; as with every write, re-read the calendar to
+   * confirm.
+   */
+  async cancelChangeOccurrences(args: { studentId: number; pickupChangeIds: number[] }): Promise<unknown> {
+    const identity = await this.getIdentity();
+    const body = buildCancelOccurrencesBody({
+      studentId: args.studentId,
+      pickupChangeIds: args.pickupChangeIds,
+      memberId: identity.userId,
+      firstName: identity.firstName ?? '',
+      lastName: identity.lastName ?? '',
+    });
+    return this.request('PUT', ENDPOINTS.cancelChangeSeries, {
+      query: { schoolCode: this.schoolCode },
+      body,
     });
   }
 

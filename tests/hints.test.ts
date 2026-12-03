@@ -83,8 +83,10 @@ const EXPECTED_INTENT: Record<string, string> = {
   schoolpass_list_pickup_changes: 'lookup',
   schoolpass_list_dismissal_locations: 'lookup',
   schoolpass_get_school_info: 'lookup',
+  schoolpass_list_activities: 'lookup',
   schoolpass_submit_dismissal_change: 'change',
   schoolpass_cancel_dismissal_change: 'change',
+  schoolpass_cancel_dismissal_changes: 'change',
 };
 
 describe('_meta.mint on every served tool', () => {
@@ -210,7 +212,7 @@ describe('the student subject enum', () => {
   it('publishes the labels as an enum on the student reads when listed', async () => {
     const { tools, h } = await served(directory());
     await h.close();
-    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes']) {
+    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes', 'schoolpass_list_activities']) {
       const prop = tools.find((t) => t.name === name)!.inputSchema.properties!.student_id!;
       expect(prop.enum, name).toEqual(['Alex Example', 'Sam Sample']);
       expect(prop.type, name).toBe('string');
@@ -220,7 +222,7 @@ describe('the student subject enum', () => {
   it('says the names are the schema’s contract while the integer id is still accepted', async () => {
     const { tools, h } = await served(directory());
     await h.close();
-    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes']) {
+    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes', 'schoolpass_list_activities']) {
       const prop = tools.find((t) => t.name === name)!.inputSchema.properties!.student_id!;
       expect(prop.description, name).toMatch(/by name as listed here/);
       expect(prop.description, name).toMatch(/also resolves an integer student id from schoolpass_list_students/);
@@ -312,5 +314,110 @@ describe('view: brief on the calendar', () => {
     const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
     await h.close();
     expect((res.content as Array<{ text: string }>)[0]!.text).toBe('-- none');
+  });
+});
+
+describe('view: brief on the calendar — activity labels', () => {
+  /** Days with a changed activity, a default activity and a changed non-activity entry. */
+  const ACTIVITY_CALENDAR = {
+    studentId: 101,
+    dailyList: [
+      { timestamp: '2026-12-07T00:00:00', studentChangeType: 5, adType: 3, isDefault: false, moveToId: 8896, description: 'call me', changeId: 1 },
+      { timestamp: '2026-12-08T00:00:00', studentChangeType: 5, adType: 3, isDefault: true, moveToId: 8896, changeId: null },
+      { timestamp: '2026-12-09T00:00:00', studentChangeType: 3, adType: 3, isDefault: false, moveToId: 8896, changeId: 2 },
+      { timestamp: '2026-12-10T00:00:00', studentChangeType: 5, adType: 3, isDefault: false, moveToId: 9999, changeId: 3 },
+    ],
+  };
+
+  function activityClient(activities: () => Promise<unknown[]>) {
+    const calls: number[] = [];
+    const client = {
+      ...fakeClient().client,
+      schoolCode: 1183,
+      async get(path: string) {
+        if (path === 'Student/StudentCalendar') return ACTIVITY_CALENDAR;
+        return [];
+      },
+      async getActivities(studentId: number) {
+        calls.push(studentId);
+        return activities();
+      },
+    } as unknown as SchoolPassClient;
+    return { client, calls };
+  }
+
+  async function briefLines(client: SchoolPassClient): Promise<string[]> {
+    const { h } = await served(null, client);
+    const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
+    await h.close();
+    expect(res.isError).toBeFalsy();
+    return (res.content as Array<{ text: string }>)[0]!.text.split('\n');
+  }
+
+  it('labels a changed activity line with the activity name, and only that line', async () => {
+    const { client, calls } = activityClient(async () => [{ id: 8896, name: 'Robotics Club' }]);
+    const lines = await briefLines(client);
+    expect(calls).toEqual([101]);
+    expect(lines).toEqual([
+      'activity departure — 2026-12-07 — changed — Robotics Club',
+      'activity departure — 2026-12-08 — default',
+      'early dismissal departure — 2026-12-09 — changed',
+      'activity departure — 2026-12-10 — changed',
+    ]);
+    // The entry's own description still never reaches a line.
+    expect(lines.join('\n')).not.toMatch(/call me/);
+  });
+
+  it('a failed activities read still answers the unlabelled lines', async () => {
+    const { client } = activityClient(async () => {
+      throw new Error('boom');
+    });
+    expect(await briefLines(client)).toEqual([
+      'activity departure — 2026-12-07 — changed',
+      'activity departure — 2026-12-08 — default',
+      'early dismissal departure — 2026-12-09 — changed',
+      'activity departure — 2026-12-10 — changed',
+    ]);
+  });
+
+  it('sanitizes the label: no control/format characters, only the safe set, collapsed, capped at 40', async () => {
+    const { client } = activityClient(async () => [
+      { id: 8896, name: '  Chess\u0007 ‮Club​ <b>&amp;</b>  "Go"!\n Team: A/B (K-5) | Fri +1 ' + 'x'.repeat(60) },
+    ]);
+    const [line] = await briefLines(client);
+    const label = line!.split(' — ')[3]!;
+    expect(label.length).toBeLessThanOrEqual(40);
+    expect(label).toMatch(/^[\p{L}\p{N} .,&:'()/|+-]+$/u);
+    expect(label).not.toMatch(/ {2}/);
+    expect(label).toBe(label.trim());
+    expect(label).toBe('Chess Club b&amp/b Go Team: A/B (K-5) |');
+  });
+
+  it('a non-object calendar entry neither breaks the label lookup nor triggers it', async () => {
+    const calls: number[] = [];
+    const client = {
+      ...fakeClient().client,
+      schoolCode: 1183,
+      async get(path: string) {
+        if (path === 'Student/StudentCalendar') return { studentId: 101, dailyList: [null, 'junk'] };
+        return [];
+      },
+      async getActivities(studentId: number) {
+        calls.push(studentId);
+        return [];
+      },
+    } as unknown as SchoolPassClient;
+    const lines = await briefLines(client);
+    expect(lines).toEqual(['no change type — no date — changed', 'no change type — no date — changed']);
+    expect(calls).toEqual([]);
+  });
+
+  it('calendarBriefLine appends a label only for a changed activity entry', () => {
+    const changed = { timestamp: '2026-12-07', studentChangeType: 5, adType: 3, isDefault: false };
+    expect(calendarBriefLine(changed, 'Art')).toBe('activity departure — 2026-12-07 — changed — Art');
+    expect(calendarBriefLine({ ...changed, isDefault: true }, 'Art')).toBe('activity departure — 2026-12-07 — default');
+    expect(calendarBriefLine({ ...changed, studentChangeType: 4 }, 'Art')).toBe('carpool departure — 2026-12-07 — changed');
+    expect(calendarBriefLine(changed, '\u0000​')).toBe('activity departure — 2026-12-07 — changed');
+    expect(calendarBriefLine(changed, 'y'.repeat(200)).length).toBeLessThanOrEqual(120);
   });
 });
