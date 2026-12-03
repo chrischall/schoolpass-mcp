@@ -466,3 +466,57 @@ describe('schoolpass_cancel_dismissal_changes — after the PUT', () => {
     await h.close();
   });
 });
+
+describe('schoolpass_cancel_dismissal_changes — edge branches', () => {
+  it('orders two occurrences on the same date by changeId', async () => {
+    const twin = { ...occurrence('2026-12-10'), changeId: 99999 };
+    const c = fakeClient({ initial: [twin, occurrence('2026-12-10')] });
+    const h = await harness(c);
+    const p = await phase1(h, { student_id: 11278, change_series_id: SERIES, all: true });
+    expect(p.preview.willSend.body.selectedPickupChangeIds).toEqual([idOf('2026-12-10'), 99999]);
+    await h.close();
+  });
+
+  it('sends empty parent names when the identity carries none', async () => {
+    const c = fakeClient();
+    (c.client as unknown as { getIdentity: () => Promise<unknown> }).getIdentity = async () => ({ userId: 15348, userType: 3 });
+    const h = await harness(c);
+    const p = await phase1(h, { student_id: 11278, change_series_id: SERIES, dates: ['2026-12-03'] });
+    expect(p.preview.willSend.body).toMatchObject({ firstName: '', lastName: '', lastModifiedId: 15348 });
+    await h.close();
+  });
+
+  it('words the not-in-series warning for several keep dates in the plural', async () => {
+    const c = fakeClient();
+    const h = await harness(c);
+    const p = await phase1(h, {
+      student_id: 11278,
+      change_series_id: SERIES,
+      keep_dates: [...KEEP, '2027-01-08', '2027-01-09'],
+    });
+    expect(p.preview.keepDatesNotInSeries.dates).toEqual(['2027-01-08', '2027-01-09']);
+    expect(p.preview.keepDatesNotInSeries.warning).toContain('are not');
+    await h.close();
+  });
+
+  it('a same-series entry without a changeId left on a cancelled date reads as still-present', async () => {
+    const orphan = { ...occurrence('2026-12-03'), changeId: null };
+    const c = fakeClient({ initial: [occurrence('2026-12-03'), occurrence('2026-12-10'), orphan] });
+    const h = await harness(c);
+    const raw = await confirmed(h, { student_id: 11278, change_series_id: SERIES, dates: ['2026-12-03'] });
+    const res = parseFenced<Record<string, any>>(raw);
+    expect(res.dates).toEqual([{ date: '2026-12-03', status: 'still-present' }]);
+    expect(res.verified).toBe(false);
+    await h.close();
+  });
+
+  it('words several vanished kept dates in the plural', async () => {
+    const c = fakeClient({ alsoRemove: [idOf('2026-12-10'), idOf('2026-12-24')] });
+    const h = await harness(c);
+    const raw = await confirmed(h, { student_id: 11278, change_series_id: SERIES, dates: ['2026-12-03', '2026-12-31'] });
+    const res = parseFenced<Record<string, any>>(raw);
+    expect(res.kept.filter((k: any) => k.status === 'missing').map((k: any) => k.date)).toEqual(['2026-12-10', '2026-12-24']);
+    expect(res.note).toContain('kept dates 2026-12-10, 2026-12-24 no longer show the change');
+    await h.close();
+  });
+});

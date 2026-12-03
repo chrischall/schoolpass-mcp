@@ -393,6 +393,25 @@ describe('view: brief on the calendar — activity labels', () => {
     expect(label).toBe('Chess Club b&amp/b Go Team: A/B (K-5) |');
   });
 
+  it('a non-object calendar entry neither breaks the label lookup nor triggers it', async () => {
+    const calls: number[] = [];
+    const client = {
+      ...fakeClient().client,
+      schoolCode: 1183,
+      async get(path: string) {
+        if (path === 'Student/StudentCalendar') return { studentId: 101, dailyList: [null, 'junk'] };
+        return [];
+      },
+      async getActivities(studentId: number) {
+        calls.push(studentId);
+        return [];
+      },
+    } as unknown as SchoolPassClient;
+    const lines = await briefLines(client);
+    expect(lines).toEqual(['no change type — no date — changed', 'no change type — no date — changed']);
+    expect(calls).toEqual([]);
+  });
+
   it('calendarBriefLine appends a label only for a changed activity entry', () => {
     const changed = { timestamp: '2026-12-07', studentChangeType: 5, adType: 3, isDefault: false };
     expect(calendarBriefLine(changed, 'Art')).toBe('activity departure — 2026-12-07 — changed — Art');
