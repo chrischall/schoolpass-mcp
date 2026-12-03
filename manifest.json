@@ -79,6 +79,10 @@
       "description": "Basic school info and per-school config."
     },
     {
+      "name": "schoolpass_list_activities",
+      "description": "The activities (aftercare, clubs, sports) a student can be dismissed to, with ids and meeting weekdays."
+    },
+    {
       "name": "schoolpass_submit_dismissal_change",
       "description": "Submit a dismissal or arrival change (confirm-gated: preview plus a single-use confirm token)."
     },

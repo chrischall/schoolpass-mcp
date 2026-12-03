@@ -30,7 +30,7 @@ async function advertisedAnnotations(): Promise<Record<string, Ann | undefined>>
 
 describe('tool annotations', () => {
   it('covers the full surface (guards against a registrar being dropped)', async () => {
-    expect(Object.keys(await advertisedAnnotations())).toHaveLength(11);
+    expect(Object.keys(await advertisedAnnotations())).toHaveLength(12);
   });
 
   it('sets an explicit boolean readOnlyHint on every tool', async () => {

@@ -143,7 +143,9 @@ export function registerDismissalTools(
     {
       description:
         'List the school’s dismissal locations (car line, bus, aftercare, walkers, etc.) with their ids — ' +
-        `the vocabulary a dismissal change refers to. ${UNTRUSTED_DESCRIPTION_SUFFIX}`,
+        'the vocabulary a dismissal change refers to. Activities (aftercare, clubs, sports) are not dismissal ' +
+        'locations: they are listed per student by schoolpass_list_activities. ' +
+        UNTRUSTED_DESCRIPTION_SUFFIX,
       annotations: toolAnnotations({
         title: 'List dismissal locations',
         readOnly: true,

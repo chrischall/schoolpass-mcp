@@ -83,6 +83,7 @@ const EXPECTED_INTENT: Record<string, string> = {
   schoolpass_list_pickup_changes: 'lookup',
   schoolpass_list_dismissal_locations: 'lookup',
   schoolpass_get_school_info: 'lookup',
+  schoolpass_list_activities: 'lookup',
   schoolpass_submit_dismissal_change: 'change',
   schoolpass_cancel_dismissal_change: 'change',
 };
@@ -210,7 +211,7 @@ describe('the student subject enum', () => {
   it('publishes the labels as an enum on the student reads when listed', async () => {
     const { tools, h } = await served(directory());
     await h.close();
-    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes']) {
+    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes', 'schoolpass_list_activities']) {
       const prop = tools.find((t) => t.name === name)!.inputSchema.properties!.student_id!;
       expect(prop.enum, name).toEqual(['Alex Example', 'Sam Sample']);
       expect(prop.type, name).toBe('string');
@@ -220,7 +221,7 @@ describe('the student subject enum', () => {
   it('says the names are the schema’s contract while the integer id is still accepted', async () => {
     const { tools, h } = await served(directory());
     await h.close();
-    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes']) {
+    for (const name of ['schoolpass_get_calendar', 'schoolpass_list_pickup_changes', 'schoolpass_list_activities']) {
       const prop = tools.find((t) => t.name === name)!.inputSchema.properties!.student_id!;
       expect(prop.description, name).toMatch(/by name as listed here/);
       expect(prop.description, name).toMatch(/also resolves an integer student id from schoolpass_list_students/);

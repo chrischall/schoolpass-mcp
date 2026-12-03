@@ -7,8 +7,8 @@
  * roster against the same array the entry point uses, so the two can't drift.
  *
  * Order is cosmetic (it only sets registration order) but reads as the setup
- * story: prove you're connected, look at your students, then at their schedule,
- * then change it.
+ * story: prove you're connected, look at your students, then at their schedule
+ * and the activities they can be moved to, then change it.
  *
  * The surface is parent-scoped. All tools are read-only except the two
  * confirm-gated writes in `./tools/changes.ts`: `schoolpass_submit_dismissal_change`
@@ -21,6 +21,7 @@
 
 import type { ToolRegistrar } from '@chrischall/mcp-utils';
 import type { SchoolPassClient } from './client.js';
+import { registerActivityTools } from './tools/activities.js';
 import { registerChangeTools } from './tools/changes.js';
 import { registerDismissalTools } from './tools/dismissal.js';
 import { registerParentTools } from './tools/parent.js';
@@ -28,7 +29,7 @@ import { registerSessionTools } from './tools/session.js';
 import type { StudentDirectory } from './students.js';
 
 /**
- * The roster, with the student reads' `student_id` publishing the labels in
+ * The roster, with the student reads' (dismissal and activity) `student_id` publishing the labels in
  * `students` (listed once at start by `loadStudentDirectory`; null publishes
  * the plain id). Registrars run per served instance, so the listing is done by
  * the caller, never in here.
@@ -38,6 +39,7 @@ export function toolRegistrars(students: StudentDirectory | null): ToolRegistrar
     registerSessionTools,
     registerParentTools,
     (server, client) => registerDismissalTools(server, client, students),
+    (server, client) => registerActivityTools(server, client, students),
     registerChangeTools,
   ];
 }
