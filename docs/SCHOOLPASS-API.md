@@ -5,7 +5,8 @@ reverse-engineered fleet repos, SchoolPass publishes an OpenAPI/Swagger spec, so
 most shapes come from there; the auth-response envelope and the parent tool
 shapes are additionally verified against a live parent account (see
 `scripts/live-check.mjs`). Every read tool's endpoint is confirmed live against a
-real parent account (school 1183); only the deferred write path is unimplemented.
+real parent account (school 1183), and so is every write path this server uses
+(see "Writes" and "Activities, multi-date changes, and series cancel" below).
 
 ## Topology
 
@@ -74,7 +75,7 @@ real parent account (school 1183); only the deferred write path is unimplemented
 
 ## Parent-scoped endpoints this server uses
 
-All are `GET` and take the `AppCode` header. The parent endpoints take a
+The reads below are all `GET`; every call takes the `AppCode` header. The parent endpoints take a
 `memberId` = the parent's `user.internalId`; `parent/getstudents` 500s without
 it, so this server always passes it.
 
@@ -87,6 +88,22 @@ it, so this server always passes it.
 | `PickupChange/GetChanges` | `studentId, date` | Array of pickup/dismissal changes for a student on a date (empty when none pending). Verified live. |
 | `dismissal/getDismissalLocations` | — | Array of `DismissalLocation` (id, name, locationTypeId, pickupAreaId, dismissalSessionTimeId). Verified live. |
 | `SchoolInfo/GetBasicSchoolInfo` | `schoolCode` | Basic school info: `name`, `phone`, `vehicleIdMethod`, `carpoolType`, image-availability flags (needs bearer). Verified live. |
+| `activity/getactivitiesforstudent` | `studentid, forparents=True` | The activities (aftercare, clubs, sports) a student may be moved to: `id` (the Activity change's `moveToId`), `name`, meeting-weekday flags, season span, times. Per student; cached per student for the process. Used by `schoolpass_list_activities`, activity submits, and the calendar's brief-view activity names. Verified live. |
+| `v1/admin/cutofftimes` | `schoolCode` | Per-weekday early-pickup cutoff (see "Writes"). Admin path, parent-readable. Verified live. |
+
+The writes this server uses (each confirm-gated, each verified live):
+
+| Endpoint | Method | Used by |
+|----------|--------|---------|
+| `studentchange` | `POST` | `schoolpass_submit_dismissal_change` — one single-day request per date. |
+| `studentchange/DeleteMobileChange` | `DELETE` | `schoolpass_cancel_dismissal_change` — one date. |
+| `v2/StudentChange/CancelStudentChangesSeries` | `PUT` | `schoolpass_cancel_dismissal_changes` — always `isSingleOccurrence: true` with explicit `selectedPickupChangeIds`; never the whole-series form. |
+
+Documented below but deliberately **not** used: `studentchange/addmobilechange`
+(expands an Activity change over the activity's whole schedule),
+`studentchange/mobilechange` and `v2/studentchange/viewstudentchangesseries`
+(series reads; the calendar's `changeId`/`changeSeriesId` are enough), and
+`PickupChange/revertToCarpool` (500s for a parent account).
 
 Parent authorization for each of these is confirmed live (school 1183) — the API
 exposes far more (visitor management, carline ops, reports, bus routing), but a
