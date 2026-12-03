@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/chrischall/schoolpass-mcp/compare/v1.1.2...v1.2.0) (2026-12-03)
+
+
+### Features
+
+* activity changes, multi-date submit and bulk series cancel ([#133](https://github.com/chrischall/schoolpass-mcp/issues/133)) ([0e2e44f](https://github.com/chrischall/schoolpass-mcp/commit/0e2e44f9864cce2398d2405cfad043f5d3e2e9da))
+
+
+### Bug Fixes
+
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 in the security group across 1 directory ([#131](https://github.com/chrischall/schoolpass-mcp/issues/131)) ([2fb1770](https://github.com/chrischall/schoolpass-mcp/commit/2fb17707ec1119009273e6b6862e69af9f7f0afb))
+
 ## [1.1.2](https://github.com/chrischall/schoolpass-mcp/compare/v1.1.1...v1.1.2) (2026-11-20)
 
 
