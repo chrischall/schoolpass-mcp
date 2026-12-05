@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import {
+  callConfirmed,
+  confirmPreview,
+  createTestHarness,
+  parseToolResult,
+  restoreEnvAfterEach,
+  textOf,
+  type TestHarness,
+} from '@chrischall/mcp-utils/test';
 import { parseFenced } from './_fence.js';
 import type { SchoolPassClient } from '../src/client.js';
 import { buildCancelOccurrencesBody } from '../src/client.js';
@@ -18,7 +26,7 @@ const TOOL = 'schoolpass_cancel_dismissal_changes';
 const SERIES = 29791;
 const ACTIVITY = 8896;
 
-const saved = process.env.MCP_CONFIRM_MODE;
+restoreEnvAfterEach(['MCP_CONFIRM_MODE']);
 beforeEach(() => {
   // keep_dates / all read from the school's "today": pin it.
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -26,8 +34,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
-  if (saved === undefined) delete process.env.MCP_CONFIRM_MODE;
-  else process.env.MCP_CONFIRM_MODE = saved;
 });
 
 interface Entry {
@@ -143,19 +149,12 @@ async function harness(c: ReturnType<typeof fakeClient>) {
   return createTestHarness((s) => registerChangeTools(s, c.client));
 }
 
-async function phase1(h: TestHarness, args: Record<string, unknown>): Promise<PhaseOne> {
-  const raw = await h.callTool(TOOL, args);
-  expect(raw.isError, JSON.stringify(raw)).toBeFalsy();
-  return parseToolResult<PhaseOne>(raw);
-}
+const phase1 = async (h: TestHarness, args: Record<string, unknown>): Promise<PhaseOne> =>
+  (await confirmPreview(h, TOOL, args)) as unknown as PhaseOne;
 
-async function confirmed(h: TestHarness, args: Record<string, unknown>): Promise<CallToolResult> {
-  const p = await phase1(h, args);
-  return h.callTool(TOOL, { ...args, confirmToken: p.confirmToken });
-}
+const confirmed = (h: TestHarness, args: Record<string, unknown>): Promise<CallToolResult> => callConfirmed(h, TOOL, args);
 
 const errorOf = (raw: CallToolResult) => parseToolResult<{ error: Record<string, any> }>(raw).error;
-const textOf = (raw: CallToolResult) => (raw.content[0] as { text: string }).text;
 
 describe('schoolpass_cancel_dismissal_changes — keep_dates', () => {
   it('a 26-Thursday series keeping 5 previews 21 cancels, every date, a warning, and the exact body', async () => {

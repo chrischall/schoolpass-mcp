@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import { callConfirmed, createTestHarness, parseToolResult, restoreEnvAfterEach, type TestHarness } from '@chrischall/mcp-utils/test';
 import { parseFenced } from './_fence.js';
 import type { SchoolPassClient } from '../src/client.js';
 import { AdType, ENDPOINTS, SchoolPassApiError, SchoolPassTimeoutError, StudentChangeType } from '../src/protocol.js';
@@ -12,11 +12,7 @@ const STUDENTS = [
   { id: 1, firstName: 'Ben', lastName: 'Example', gradeId: 1 },
 ];
 
-const saved = process.env.MCP_CONFIRM_MODE;
-afterEach(() => {
-  if (saved === undefined) delete process.env.MCP_CONFIRM_MODE;
-  else process.env.MCP_CONFIRM_MODE = saved;
-});
+restoreEnvAfterEach(['MCP_CONFIRM_MODE']);
 
 /** The phase-1 envelope the confirm-token fallback returns. */
 interface PhaseOne {
@@ -27,13 +23,8 @@ interface PhaseOne {
 }
 
 /** Call a gated tool twice — preview, then the same call plus its token. */
-async function confirmed(h: TestHarness, tool: string, args: Record<string, unknown>): Promise<CallToolResult> {
-  const first = await h.callTool(tool, args);
-  if (first.isError) return first; // a refusal before the gate is the answer
-  const phase1 = parseToolResult<PhaseOne>(first);
-  expect(phase1.status).toBe('confirmation-required');
-  return h.callTool(tool, { ...args, confirmToken: phase1.confirmToken });
-}
+const confirmed = (h: TestHarness, tool: string, args: Record<string, unknown>): Promise<CallToolResult> =>
+  callConfirmed(h, tool, args);
 
 describe('dayOfWeekId', () => {
   it('returns ISO weekday ids (Monday=1 … Sunday=7) in UTC', () => {

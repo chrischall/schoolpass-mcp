@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createTestHarness } from '@chrischall/mcp-utils/test';
+import { createTestHarness, expectMintHintContract, listRegisteredTools, mintHintReport } from '@chrischall/mcp-utils/test';
 import type { SchoolPassClient } from '../src/client.js';
 import { toolRegistrars } from '../src/registrars.js';
 import {
@@ -23,11 +23,6 @@ type Listed = {
   inputSchema: { properties?: Record<string, Record<string, unknown>> };
   _meta?: { mint?: Record<string, unknown> };
 };
-
-const DOMAINS = ['school', 'home', 'work', 'family', 'health', 'money', 'travel', 'food'];
-const INTENTS = ['whats-new', 'whats-due', 'whats-on', 'lookup', 'turn-on-off', 'send', 'change', 'other'];
-const READ_INTENTS = ['whats-new', 'whats-due', 'whats-on'];
-const KEYS = ['domain', 'intent', 'canonical', 'subject', 'when', 'aliases'];
 
 /** Synthetic students only — no real names. */
 const STUDENTS = [
@@ -89,67 +84,41 @@ const EXPECTED_INTENT: Record<string, string> = {
   schoolpass_cancel_dismissal_changes: 'change',
 };
 
+/** The served tools with full `_meta`/annotations, for the mcp-utils contract kit. */
+async function listed(students: StudentDirectory | null = null) {
+  const client = fakeClient().client;
+  return listRegisteredTools(toolRegistrars(students).map((register) => (server) => register(server, client)));
+}
+
+/** The repo's intent table — the decision; the kit checks only the rules. */
+const EXPECTED_BY_INTENT = Object.entries(EXPECTED_INTENT).reduce<Record<string, string[]>>((acc, [name, intent]) => {
+  (acc[intent] ??= []).push(name);
+  return acc;
+}, {});
+for (const names of Object.values(EXPECTED_BY_INTENT)) names.sort();
+
 describe('_meta.mint on every served tool', () => {
-  it('every tool except the healthcheck is hinted, and the table names them all', async () => {
+  it('meets the mcp-host hint contract, with and without a student directory', async () => {
+    for (const students of [null, directory()]) {
+      expectMintHintContract(await listed(students), { prefix: 'schoolpass', domain: 'school' });
+    }
+  });
+
+  it('every tool except the healthcheck is hinted, with the intent in the table', async () => {
+    const report = mintHintReport(await listed(), { prefix: 'schoolpass', domain: 'school' });
+    const byIntent = Object.fromEntries(Object.entries(report.byIntent).map(([i, names]) => [i, [...names].sort()]));
+    expect(byIntent).toEqual(EXPECTED_BY_INTENT);
+    expect(report.missing).toEqual([]);
+  });
+
+  it('the healthcheck carries no hint: it joins no group', async () => {
     const { tools, h } = await served();
     await h.close();
-    const hinted = tools.filter((t) => t._meta?.mint).map((t) => t.name).sort();
-    expect(hinted).toEqual(Object.keys(EXPECTED_INTENT).sort());
     expect(tools.filter((t) => !t._meta?.mint).map((t) => t.name)).toEqual(['schoolpass_healthcheck']);
   });
 
-  it.each(Object.entries(EXPECTED_INTENT))('%s is in the school group with intent %s', async (name, intent) => {
-    const { tools, h } = await served();
-    await h.close();
-    const mint = tools.find((t) => t.name === name)?._meta?.mint;
-    expect(mint?.domain).toBe('school');
-    expect(mint?.intent).toBe(intent);
-  });
-
-  it('every hint is shaped per the host contract', async () => {
-    for (const students of [null, directory()]) {
-      const { tools, h } = await served(students);
-      await h.close();
-      for (const t of tools) {
-        const m = t._meta?.mint;
-        if (!m) continue;
-        const props = t.inputSchema.properties ?? {};
-        expect(Object.keys(m).filter((k) => !KEYS.includes(k)), t.name).toEqual([]);
-        expect(DOMAINS, t.name).toContain(m.domain);
-        expect(INTENTS, t.name).toContain(m.intent);
-        if ('canonical' in m) {
-          expect(m.canonical, t.name).toBe(true);
-          expect(t.annotations?.readOnlyHint, t.name).toBe(true);
-          expect(READ_INTENTS, t.name).toContain(m.intent);
-        }
-        if ('subject' in m) expect(props, t.name).toHaveProperty(m.subject as string);
-        if ('when' in m) {
-          const when = m.when as Record<string, string>;
-          expect(Object.keys(when).sort(), t.name).toEqual(['end', 'start']);
-          expect(props, t.name).toHaveProperty(when.start!);
-          expect(props, t.name).toHaveProperty(when.end!);
-        }
-        if ('aliases' in m) {
-          const aliases = m.aliases as string[];
-          expect(aliases.length, t.name).toBeLessThanOrEqual(8);
-          for (const a of aliases) {
-            expect(a.length, t.name).toBeLessThanOrEqual(40);
-            expect(a, t.name).toBe(a.toLowerCase());
-            expect(a, t.name).not.toMatch(/^schoolpass_/);
-          }
-        }
-      }
-    }
-  });
-
-  it('at most one canonical read per what’s-new/due/on: the calendar for whats-on', async () => {
-    const { tools, h } = await served();
-    await h.close();
-    const canonical = tools.filter((t) => t._meta?.mint?.canonical === true).map((t) => [t.name, t._meta!.mint!.intent]);
-    expect(canonical).toEqual([['schoolpass_get_calendar', 'whats-on']]);
-    for (const intent of READ_INTENTS) {
-      expect(canonical.filter(([, i]) => i === intent).length).toBeLessThanOrEqual(1);
-    }
+  it('one canonical read: the calendar, for whats-on', async () => {
+    expect(mintHintReport(await listed(), { prefix: 'schoolpass' }).canonical).toEqual(['schoolpass_get_calendar']);
   });
 
   it('the calendar names its subject and range arguments', async () => {
@@ -277,13 +246,24 @@ describe('the student subject enum', () => {
   });
 });
 
+/**
+ * The brief answer's lines: the mcp-utils brief contract wraps them, as `data`,
+ * in the untrusted-content envelope (activity names are written by school staff).
+ */
+function briefData(res: { content?: unknown }): string[] {
+  const text = (res.content as Array<{ type: string; text: string }>)[0]!.text;
+  const body = JSON.parse(text) as { untrusted_content?: boolean; data?: unknown };
+  expect(body.untrusted_content).toBe(true);
+  return body.data as string[];
+}
+
 describe('view: brief on the calendar', () => {
   it('answers one line per day entry, ≤ 120 chars, title — date — status', async () => {
     const { h } = await served();
     const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
     await h.close();
-    const text = (res.content as Array<{ type: string; text: string }>)[0]!.text;
-    const lines = text.split('\n');
+    const lines = briefData(res);
+    const text = lines.join('\n');
     expect(lines).toHaveLength(CALENDAR.dailyList.length);
     for (const line of lines) {
       expect(line.length).toBeLessThanOrEqual(120);
@@ -313,7 +293,7 @@ describe('view: brief on the calendar', () => {
     const { h } = await served(null, client);
     const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
     await h.close();
-    expect((res.content as Array<{ text: string }>)[0]!.text).toBe('-- none');
+    expect(briefData(res)).toEqual(['-- none']);
   });
 });
 
@@ -351,7 +331,7 @@ describe('view: brief on the calendar — activity labels', () => {
     const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
     await h.close();
     expect(res.isError).toBeFalsy();
-    return (res.content as Array<{ text: string }>)[0]!.text.split('\n');
+    return briefData(res);
   }
 
   it('labels a changed activity line with the activity name, and only that line', async () => {

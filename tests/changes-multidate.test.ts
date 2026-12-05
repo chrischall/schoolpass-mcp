@@ -1,9 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { McpToolError } from '@chrischall/mcp-utils';
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import { createTestHarness, parseToolResult, type TestHarness } from '@chrischall/mcp-utils/test';
+import {
+  callConfirmed,
+  confirmPreview,
+  createTestHarness,
+  parseToolResult,
+  restoreEnvAfterEach,
+  textOf,
+  type TestHarness,
+} from '@chrischall/mcp-utils/test';
 import { parseFenced } from './_fence.js';
 import type { SchoolPassClient } from '../src/client.js';
 import { normalizeActivities, type Activity } from '../src/activities.js';
@@ -25,11 +33,7 @@ const HOSA = 8896; // Thursdays, 2026-09-23 … 2027-06-04
 const STRINGS = 8311; // Tuesdays, 2026-09-15 … 2026-12-08
 const CROSS_COUNTRY = 8486; // Mon–Fri, 2026-08-25 … 2027-10-15
 
-const saved = process.env.MCP_CONFIRM_MODE;
-afterEach(() => {
-  if (saved === undefined) delete process.env.MCP_CONFIRM_MODE;
-  else process.env.MCP_CONFIRM_MODE = saved;
-});
+restoreEnvAfterEach(['MCP_CONFIRM_MODE']);
 
 interface PhaseOne {
   status: string;
@@ -115,19 +119,12 @@ async function harness(c: ReturnType<typeof fakeClient>) {
   return createTestHarness((s) => registerChangeTools(s, c.client));
 }
 
-async function phase1(h: TestHarness, args: Record<string, unknown>): Promise<PhaseOne> {
-  const raw = await h.callTool(TOOL, args);
-  expect(raw.isError, JSON.stringify(raw)).toBeFalsy();
-  return parseToolResult<PhaseOne>(raw);
-}
+const phase1 = async (h: TestHarness, args: Record<string, unknown>): Promise<PhaseOne> =>
+  (await confirmPreview(h, TOOL, args)) as unknown as PhaseOne;
 
-async function confirmed(h: TestHarness, args: Record<string, unknown>): Promise<CallToolResult> {
-  const p = await phase1(h, args);
-  return h.callTool(TOOL, { ...args, confirmToken: p.confirmToken });
-}
+const confirmed = (h: TestHarness, args: Record<string, unknown>): Promise<CallToolResult> => callConfirmed(h, TOOL, args);
 
 const errorOf = (raw: CallToolResult) => parseToolResult<{ error: Record<string, any> }>(raw).error;
-const textOf = (raw: CallToolResult) => (raw.content[0] as { text: string }).text;
 
 const HOSA_THURSDAYS = [
   '2026-12-03', '2026-12-10', '2026-12-17', '2026-12-24', '2026-12-31',

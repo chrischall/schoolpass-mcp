@@ -20,7 +20,7 @@
 
 import { TokenManager } from '@chrischall/mcp-utils/session';
 import { createHash } from 'node:crypto';
-import { EdgeBlockedError, buildQueryString, detectEdgeBlock, truncateErrorMessage } from '@chrischall/mcp-utils';
+import { assertNotEdgeBlocked, buildQueryString, truncateErrorMessage } from '@chrischall/mcp-utils';
 import {
   SchoolPassAuthRejectedError,
   login,
@@ -40,7 +40,7 @@ import {
 import {
   createSessionCache,
   tokenView,
-  reportCacheWriteFailure,
+  onCacheWriteFailure,
 } from './session-cache.js';
 
 /** Query params: strings, numbers, booleans, or arrays thereof; `undefined` dropped. */
@@ -228,7 +228,7 @@ export class SchoolPassClient {
           // carries the identity alongside, so one file always holds a
           // complete session.
           persistence,
-          onPersistError: reportCacheWriteFailure,
+          onPersistError: onCacheWriteFailure,
           refresh: async (rt) => {
             const next = await refreshTokens(config, this.currentAccessToken, rt, this.fetchImpl);
             this.currentAccessToken = next.accessToken;
@@ -315,16 +315,12 @@ export class SchoolPassClient {
       // A CDN/WAF refusal page never reached SchoolPass, so nothing judged the
       // token or AppCode: report the block, not "token rejected" / "not
       // authorized" (chrischall/mcp-host#1015). A JSON body is the origin's.
-      const edge = res.json
-        ? null
-        : detectEdgeBlock({
-            // A non-JSON body is always the raw response text (parseRaw).
-            body: res.body as string,
-            headers: res.headers,
-            status: res.status,
-          });
-      if (edge) {
-        throw new EdgeBlockedError(res.status, edge.vendor, { service: 'SchoolPass', method, path });
+      if (!res.json) {
+        // A non-JSON body is always the raw response text (parseRaw).
+        assertNotEdgeBlocked(
+          { status: res.status, headers: res.headers, body: res.body as string },
+          { service: 'SchoolPass', method, path },
+        );
       }
       throw new SchoolPassApiError(
         res.status,

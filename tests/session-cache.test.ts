@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  sessionCachePath,
   createSessionCache,
   tokenView,
-  reportCacheWriteFailure,
+  onCacheWriteFailure,
   type CachedSession,
 } from '../src/session-cache.js';
 import type { SchoolPassConfig } from '../src/config.js';
@@ -41,23 +40,23 @@ const session = (over: Partial<CachedSession> = {}): CachedSession => ({
 
 const cacheFile = (d: string): string => join(d, '.schoolpass-mcp', 'session.json');
 
-describe('sessionCachePath', () => {
+describe('where the session is cached', () => {
   it('prefers MCP_DATA_DIR, the variable mcp-host injects', () => {
-    expect(sessionCachePath({ MCP_DATA_DIR: '/data' })).toBe(
-      '/data/.schoolpass-mcp/session.json',
-    );
+    createSessionCache(config(), on())!.save(session());
+    expect(existsSync(cacheFile(dir))).toBe(true);
   });
 
   it('honours an explicit SCHOOLPASS_SESSION_FILE', () => {
-    expect(
-      sessionCachePath({ SCHOOLPASS_SESSION_FILE: '/tmp/x.json', MCP_DATA_DIR: '/data' }),
-    ).toBe('/tmp/x.json');
+    const file = join(dir, 'x.json');
+    createSessionCache(config(), on({ SCHOOLPASS_SESSION_FILE: file }))!.save(session());
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(cacheFile(dir))).toBe(false);
   });
 
   it('ignores a sentinel override rather than making a relative ./null', () => {
-    expect(sessionCachePath({ SCHOOLPASS_SESSION_FILE: 'null', HOME: '/home/u' })).toBe(
-      '/home/u/.schoolpass-mcp/session.json',
-    );
+    createSessionCache(config(), { SCHOOLPASS_SESSION_FILE: 'null', HOME: dir })!.save(session());
+    expect(existsSync(cacheFile(dir))).toBe(true);
+    expect(existsSync('null')).toBe(false);
   });
 });
 
@@ -199,7 +198,7 @@ describe('tokenView', () => {
   });
 });
 
-describe('reportCacheWriteFailure', () => {
+describe('onCacheWriteFailure', () => {
   it.each([
     ['an Error', new Error('EROFS'), 'EROFS'],
     ['a non-Error', 'disk gone', 'disk gone'],
@@ -207,7 +206,8 @@ describe('reportCacheWriteFailure', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      reportCacheWriteFailure(thrown);
+      onCacheWriteFailure(thrown);
+      expect(err).toHaveBeenCalledWith(expect.stringMatching(/^\[schoolpass-mcp\] could not cache the session .*every restart will log in again/));
       expect(err).toHaveBeenCalledWith(expect.stringContaining(expected as string));
       // stdout is the JSON-RPC channel; a stray write there corrupts the stream.
       expect(out).not.toHaveBeenCalled();

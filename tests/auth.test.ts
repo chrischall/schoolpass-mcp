@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { fakeJwt } from '@chrischall/mcp-utils/test';
 import {
   fetchIdentities,
   login,
@@ -19,11 +20,8 @@ const config: SchoolPassConfig = {
   apiHost: 'busapi-east16-ss.school-pass.net',
 };
 
-/** Mint a JWT with the given exp (epoch seconds). Signature is irrelevant. */
-function jwt(expSeconds: number): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  return `${b64({ alg: 'none' })}.${b64({ exp: expSeconds })}.sig`;
-}
+/** An unsigned JWT with the given exp (epoch seconds). Signature is irrelevant. */
+const jwt = (expSeconds: number): string => fakeJwt({ exp: expSeconds });
 
 /** A FetchLike returning one canned JSON response, capturing the last request. */
 function mockFetch(

@@ -75,13 +75,13 @@ export function fenceConfirmationGate<T extends object>(result: T): T | CallTool
  */
 export const SPS_VIEWS = ['compact', 'full'] as const;
 
-const NOTE =
+export const SPS_VIEW_NOTE =
   'compact strips image/avatar URLs from the response; "full" returns SchoolPass\'s payload untouched. ' +
   'No field projection: this server has no verified record of which SchoolPass fields matter, and inventing ' +
   'one would risk dropping a field a caller needs.';
 
 /** The `view` parameter every read tool in this server takes. */
-export const viewArg = (): ReturnType<typeof viewParam> => viewParam(SPS_VIEWS, { note: NOTE });
+export const viewArg = (): ReturnType<typeof viewParam> => viewParam(SPS_VIEWS, { note: SPS_VIEW_NOTE });
 
 /**
  * Keys that carry another family's contact or vehicle details. Matched only
