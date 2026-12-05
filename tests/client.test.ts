@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { fakeJwt } from '@chrischall/mcp-utils/test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,10 +29,8 @@ const env = {
   SCHOOLPASS_SCHOOL_CODE: '1183',
 };
 
-function jwt(expSeconds: number): string {
-  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
-  return `${b64({ alg: 'none' })}.${b64({ exp: expSeconds })}.sig`;
-}
+/** An unsigned JWT with the given exp (epoch seconds). Signature is irrelevant. */
+const jwt = (expSeconds: number): string => fakeJwt({ exp: expSeconds });
 
 const futureExp = () => Math.floor(Date.now() / 1000) + 3600;
 
@@ -154,7 +153,7 @@ describe('SchoolPassClient.request', () => {
         }),
     );
     const client = new SchoolPassClient({ env, fetchImpl });
-    const err = await client.get('parent/profile').catch((e) => e);
+    const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(EdgeBlockedError);
     expect(err).toMatchObject({ status: 401, vendor: 'CloudFront' });
     expect(String(err.hint ?? '')).not.toMatch(/rejected|SCHOOLPASS_SCHOOL_CODE/);
@@ -174,7 +173,7 @@ describe('SchoolPassClient.request', () => {
         }),
     );
     const client = new SchoolPassClient({ env, fetchImpl });
-    const err = await client.get('parent/profile').catch((e) => e);
+    const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(EdgeBlockedError);
     expect(err).toMatchObject({ status: 403, vendor: 'Cloudflare' });
   });
@@ -184,7 +183,7 @@ describe('SchoolPassClient.request', () => {
     // 401s, and the caller must be told the credential was rejected.
     const { fetchImpl } = scriptedFetch(() => new Response('{"message":"Unauthorized"}', { status: 401 }));
     const client = new SchoolPassClient({ env, fetchImpl });
-    const err = await client.get('parent/profile').catch((e) => e);
+    const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(SchoolPassApiError);
     expect(err).not.toBeInstanceOf(EdgeBlockedError);
     expect(err.status).toBe(401);
@@ -203,7 +202,7 @@ describe('SchoolPassClient.request', () => {
   it('stringifies a non-string (JSON) error body in the thrown message', async () => {
     const { fetchImpl } = scriptedFetch(() => new Response('{"error":"nope"}', { status: 500 }));
     const client = new SchoolPassClient({ env, fetchImpl });
-    const err = await client.get('parent/profile').catch((e) => e);
+    const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(SchoolPassApiError);
     expect(err.message).toContain('nope');
   });
@@ -366,7 +365,7 @@ describe('SchoolPassClient.request', () => {
   it('throws SchoolPassApiError with a 403 hint for an admin-only route', async () => {
     const { fetchImpl } = scriptedFetch(() => new Response('forbidden', { status: 403 }));
     const client = new SchoolPassClient({ env, fetchImpl });
-    const err = await client.get('SchoolInfo/GetAllSchoolInfo').catch((e) => e);
+    const err = (await client.get('SchoolInfo/GetAllSchoolInfo').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(SchoolPassApiError);
     expect(err.status).toBe(403);
     // The remedy lives on `.hint` (the MCP boundary renders it into the text).

@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import { textOf } from '@chrischall/mcp-utils/test';
 import { viewResponse, viewArg, SPS_VIEWS, fenceConfirmationGate } from '../src/view.js';
 
-const parse = (r: { content: { text: string }[] }) => JSON.parse(r.content[0]!.text as string);
+const parse = (r: Parameters<typeof textOf>[0]) => JSON.parse(textOf(r));
 
 describe('the rungs', () => {
   it('offers compact and full, and not raw — full already IS the SchoolPass payload', () => {
@@ -98,13 +99,13 @@ describe('whitespace', () => {
     // it. Whitespace INSIDE a value is content — a dismissal note's line breaks
     // — and JSON.stringify leaves every byte of it alone.
     const notes = 'Grandma is picking up.\n\n  Bay 3.   ';
-    const text = viewResponse('compact', { notes }).content[0]!.text as string;
+    const text = textOf(viewResponse('compact', { notes }));
     expect(text.split('\n')).toHaveLength(1);
     expect(JSON.parse(text).notes).toBe(notes);
   });
 
   it('minifies on the full rung too', () => {
-    const text = viewResponse('full', { a: 1, b: { c: 2 } }).content[0]!.text as string;
+    const text = textOf(viewResponse('full', { a: 1, b: { c: 2 } }));
     expect(text).toBe('{"a":1,"b":{"c":2}}');
   });
 });
