@@ -19,7 +19,7 @@ Parent-scoped: read tools plus confirm-gated dismissal-change writes — submit
 | `schoolpass_list_students` | Your linked students — name, grade, home dismissal location, aftercare. |
 | `schoolpass_get_profile` | The parent account profile. |
 | `schoolpass_list_drivers` | Authorized pickup drivers; `include_carpool: true` adds their carpools (other families' contact/vehicle fields dropped unless `view: "full"`). |
-| `schoolpass_get_calendar` | A student's arrival/dismissal calendar over a date range. `view: "brief"` gives one line per day; a changed activity day ends in the activity's name (from the student's activity list, sanitized, never the day's free-text description). |
+| `schoolpass_get_calendar` | A student's arrival/dismissal calendar over a date range. `view: "brief"` gives one line per day, returned as `data: string[]` inside the untrusted-content envelope (`-- none` for an empty range); a changed activity day ends in the activity's name (from the student's activity list, sanitized, never the day's free-text description). |
 | `schoolpass_list_pickup_changes` | Pickup/dismissal changes for a student on a date. |
 | `schoolpass_list_dismissal_locations` | The school's dismissal locations, with ids. |
 | `schoolpass_get_school_info` | Basic school info and per-school config. |

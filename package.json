@@ -35,7 +35,7 @@
     "skills:check": "mcp-utils-skill-sections --check"
   },
   "dependencies": {
-    "@chrischall/mcp-utils": "^3.13.0",
+    "@chrischall/mcp-utils": "^3.13.1",
     "@modelcontextprotocol/server": "^2.3.0",
     "zod": "^4.6.5"
   },
