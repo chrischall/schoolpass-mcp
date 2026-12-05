@@ -5,7 +5,7 @@
     "version": "1.2.0"
   },
   "owner": {
-    "name": "Chris Chall",
+    "name": "Chris Hall",
     "url": "https://github.com/chrischall"
   },
   "plugins": [
@@ -15,7 +15,7 @@
       "description": "Students, arrival/dismissal calendar, pending pickup changes, authorized drivers, dismissal locations, and school info for a parent account",
       "version": "1.2.0",
       "author": {
-        "name": "Chris Chall"
+        "name": "Chris Hall"
       },
       "homepage": "https://github.com/chrischall/schoolpass-mcp",
       "license": "MIT",
