@@ -1,10 +1,10 @@
 import {
-  createFileStatePersistence,
-  resolveStateFile,
+  createEnvSessionCache,
+  credentialBinding,
+  reportCacheWriteFailure,
   type BearerTokens,
   type SyncStatePersistence,
 } from '@chrischall/mcp-utils/session';
-import { parseBoolEnv } from '@chrischall/mcp-utils';
 import type { SchoolPassIdentity } from './auth.js';
 import type { SchoolPassConfig } from './config.js';
 
@@ -37,16 +37,6 @@ export function projectIdentity(identity: SchoolPassIdentity): SchoolPassIdentit
   };
 }
 
-/** Where the session is cached between runs. */
-export function sessionCachePath(env: NodeJS.ProcessEnv = process.env): string {
-  return resolveStateFile({
-    env,
-    envVar: 'SCHOOLPASS_SESSION_FILE',
-    subdir: '.schoolpass-mcp',
-    fileName: 'session.json',
-  });
-}
-
 /** Guard both halves: a usable token pair AND a usable identity. */
 function isCached(raw: unknown): raw is CachedSession {
   if (raw === null || typeof raw !== 'object') return false;
@@ -64,31 +54,25 @@ function isCached(raw: unknown): raw is CachedSession {
 }
 
 /**
- * The session cache, or `null` when disabled.
+ * The session cache, or `null` when disabled (`SCHOOLPASS_SESSION_CACHE=false`).
+ * The file is `SCHOOLPASS_SESSION_FILE`, else
+ * `<MCP_DATA_DIR|HOME>/.schoolpass-mcp/session.json`.
  *
  * Bound to the credentials AND the tenant: the school code is part of the
  * identity a session is scoped to, so the same login against a different school
- * must not reuse the old record. Only a salted digest is written.
+ * must not reuse the old record; and the regional shard the tokens were issued
+ * by, so a token minted by one host is never replayed to another
+ * (fleet-audit#694). Only a salted digest of the binding is written.
  */
 export function createSessionCache(
   config: SchoolPassConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): SyncStatePersistence<CachedSession> | null {
-  if (!parseBoolEnv('SCHOOLPASS_SESSION_CACHE', { env, default: true })) return null;
-
-  return createFileStatePersistence<CachedSession>({
-    filePath: sessionCachePath(env),
-    boundTo: [
-      String(config.schoolCode),
-      config.email.trim().toLowerCase(),
-      config.password,
-      // The regional shard the tokens were issued by: a token minted by one
-      // host is never replayed to another (fleet-audit#694).
-      config.apiHost,
-      // Joined on a NUL, written as an escape rather than a literal byte, so a
-      // different (school, email, password, host) tuple cannot collide with this
-      // one by shifting the boundaries between the parts.
-    ].join('\u0000'),
+  return createEnvSessionCache<CachedSession>({
+    envPrefix: 'SCHOOLPASS',
+    subdir: '.schoolpass-mcp',
+    env,
+    boundTo: credentialBinding('password', config.email, config.password, String(config.schoolCode), config.apiHost),
     validate: (raw) => (isCached(raw) ? raw : null),
   });
 }
@@ -143,14 +127,6 @@ export function tokenView(
 /**
  * Report a cache write that failed. Not fatal: the session is re-mintable from
  * the credentials in the environment, so a lost write costs the next start a
- * login rather than access.
- *
- * stderr only; stdout is the JSON-RPC channel.
+ * login rather than access. stderr only; stdout is the JSON-RPC channel.
  */
-export function reportCacheWriteFailure(err: unknown): void {
-  const detail = err instanceof Error ? err.message : String(err);
-  console.error(
-    `[schoolpass-mcp] could not cache the session (${detail}); continuing without the ` +
-      'cache — every restart will log in again until this is fixed.',
-  );
-}
+export const onCacheWriteFailure = reportCacheWriteFailure('schoolpass-mcp', { consequence: 'log in again' });

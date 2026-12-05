@@ -23,7 +23,7 @@
  * endpoints we surface the error and stop — one attempt, no loop.
  */
 
-import { EdgeBlockedError, McpToolError, decodeJwtExp, detectEdgeBlock } from '@chrischall/mcp-utils';
+import { McpToolError, asNumber, asString, assertNotEdgeBlocked, decodeJwtExp } from '@chrischall/mcp-utils';
 import type { BearerTokens, RefreshedTokens } from '@chrischall/mcp-utils/session';
 import type { SchoolPassConfig } from './config.js';
 import {
@@ -53,17 +53,8 @@ export interface SchoolPassIdentity {
 /** Fallback access-token lifetime when the JWT carries no usable `exp` claim. */
 const FALLBACK_TOKEN_TTL_MS = 30 * 60 * 1000;
 
-function num(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v)
-    ? v
-    : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))
-      ? Number(v)
-      : undefined;
-}
-
-function str(v: unknown): string | undefined {
-  return typeof v === 'string' && v !== '' ? v : undefined;
-}
+/** A finite number, or a string that is wholly a decimal number (ids arrive as either). */
+const num = (v: unknown): number | undefined => asNumber(v, { numericString: true });
 
 /**
  * A non-2xx from `Auth/users` or `Auth/token`. When {@link credentialRejected}
@@ -99,12 +90,10 @@ export class SchoolPassAuthRejectedError extends McpToolError {
  * it must not be latched as rejected (chrischall/mcp-host#1015).
  */
 function authRejected(status: number, path: string, body: unknown, headers?: Headers): never {
-  const edge = detectEdgeBlock({
-    body: typeof body === 'string' ? body : undefined,
-    headers,
-    status,
-  });
-  if (edge) throw new EdgeBlockedError(status, edge.vendor, { service: 'SchoolPass', method: 'POST', path });
+  assertNotEdgeBlocked(
+    { status, headers, body: typeof body === 'string' ? body : undefined },
+    { service: 'SchoolPass', method: 'POST', path },
+  );
   const detail =
     typeof body === 'string'
       ? body
@@ -131,9 +120,9 @@ function normalizeIdentity(rec: Record<string, unknown>): SchoolPassIdentity | u
   return {
     userId,
     userType,
-    firstName: str(rec['firstName'] ?? rec['firstname']),
-    lastName: str(rec['lastName'] ?? rec['lastname']),
-    email: str(rec['email'] ?? rec['login'] ?? rec['emailAddress']),
+    firstName: asString(rec['firstName'] ?? rec['firstname']),
+    lastName: asString(rec['lastName'] ?? rec['lastname']),
+    email: asString(rec['email'] ?? rec['login'] ?? rec['emailAddress']),
     raw: rec,
   };
 }
@@ -222,8 +211,8 @@ function extractTokens(body: unknown): { accessToken: string; refreshToken?: str
           ? ((body as Record<string, unknown>)['payload'] as Record<string, unknown>)
           : (body as Record<string, unknown>))
       : {};
-  const accessToken = str(obj['access_token'] ?? obj['accessToken'] ?? obj['token']);
-  const refreshToken = str(obj['refresh_token'] ?? obj['refreshToken']);
+  const accessToken = asString(obj['access_token'] ?? obj['accessToken'] ?? obj['token']);
+  const refreshToken = asString(obj['refresh_token'] ?? obj['refreshToken']);
   if (!accessToken) {
     throw new McpToolError('SchoolPass token endpoint returned no access token.', {
       hint: 'The auth-response shape may have changed; re-verify against docs/SCHOOLPASS-API.md.',
@@ -324,18 +313,10 @@ export async function refreshToken(
     // session for; a SchoolPassRefreshError(403) would read as "revoked" and
     // discard a good session for a login on the same blocked host
     // (chrischall/mcp-host#1015).
-    const edge = detectEdgeBlock({
-      body: typeof res.body === 'string' ? res.body : undefined,
-      headers: res.headers,
-      status: res.status,
-    });
-    if (edge) {
-      throw new EdgeBlockedError(res.status, edge.vendor, {
-        service: 'SchoolPass',
-        method: 'POST',
-        path: ENDPOINTS.authTokenRefresh,
-      });
-    }
+    assertNotEdgeBlocked(
+      { status: res.status, headers: res.headers, body: typeof res.body === 'string' ? res.body : undefined },
+      { service: 'SchoolPass', method: 'POST', path: ENDPOINTS.authTokenRefresh },
+    );
     throw new SchoolPassRefreshError(res.status);
   }
   const { accessToken, refreshToken: newRefresh } = extractTokens(res.body);

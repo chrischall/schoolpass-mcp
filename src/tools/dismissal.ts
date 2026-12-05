@@ -9,17 +9,25 @@
  * re-reads the day afterwards rather than trusting the submit's own success.
  */
 
-import { IsoDate, UNTRUSTED_DESCRIPTION_SUFFIX, shiftIsoDate, toolAnnotations } from '@chrischall/mcp-utils';
+import {
+  IsoDate,
+  UNTRUSTED_DESCRIPTION_SUFFIX,
+  briefDate,
+  briefLine,
+  briefResult,
+  briefViewParam,
+  isBriefView,
+  shiftIsoDate,
+  toolAnnotations,
+} from '@chrischall/mcp-utils';
 import { schoolToday } from '../dates.js';
-import { viewArg, viewResponse } from '../view.js';
+import { SPS_VIEW_NOTE, viewArg, viewResponse } from '../view.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { AdType, ENDPOINTS, StudentChangeType } from '../protocol.js';
 import type { SchoolPassClient } from '../client.js';
 import { resolveStudentId, studentIdArg, type StudentDirectory } from '../students.js';
 import { schoolMeta } from './hints.js';
-
-const BRIEF_MAX = 120;
 
 /** `LateArrival` → `late arrival`. */
 function words(name: string): string {
@@ -54,17 +62,16 @@ export function sanitizeActivityLabel(raw: string): string {
 
 /**
  * One calendar `dailyList` entry as one line, `title — <ISO date | no date> —
- * <status>`, at most 120 characters. Built ONLY from the entry's enums and its
+ * <status>`, at most 120 characters (mcp-utils `briefLine`). Built ONLY from the entry's enums and its
  * date — the change type and side as words, `default` or `changed` — never
- * from its `description`, which staff or another guardian can write: a brief
- * line is plain text a host splices into a spoken answer, so it carries no
- * third-party text to fence.
+ * from its `description`, which staff or another guardian can write.
  *
  * The one addition is `label`: the name of the activity a CHANGED Activity
  * entry moves the student to (looked up by the caller from the student's
- * activity list, not taken from the entry), appended as ` — <label>` after
- * {@link sanitizeActivityLabel}. It is ignored on default and non-activity
- * entries.
+ * activity list, not taken from the entry), appended to the status as
+ * ` — <label>` after {@link sanitizeActivityLabel}. It is ignored on default
+ * and non-activity entries. Staff write activity names, which is why the whole
+ * answer goes out in the untrusted envelope (`briefResult`).
  */
 export function calendarBriefLine(entry: unknown, label?: string): string {
   const e = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
@@ -72,12 +79,11 @@ export function calendarBriefLine(entry: unknown, label?: string): string {
   const type = typeName && typeName !== 'NA' ? words(typeName) : 'no change type';
   const side = typeof e['adType'] === 'number' ? SIDE[e['adType']] : undefined;
   const title = side ? `${type} ${side}` : type;
-  const stamp = typeof e['timestamp'] === 'string' ? /^\d{4}-\d{2}-\d{2}/.exec(e['timestamp'])?.[0] : undefined;
   const changed = e['isDefault'] !== true;
   const status = changed ? 'changed' : 'default';
   const safe =
     changed && e['studentChangeType'] === StudentChangeType.Activity && label ? sanitizeActivityLabel(label) : '';
-  return `${title} — ${stamp ?? 'no date'} — ${status}${safe ? ` — ${safe}` : ''}`.slice(0, BRIEF_MAX);
+  return briefLine({ title, date: briefDate(e['timestamp']), status: safe ? `${status} — ${safe}` : status });
 }
 
 /**
@@ -105,15 +111,12 @@ async function activityLabels(
 
 /** The calendar's `view`: this server's rungs plus `brief`, the context-groups line view. */
 const calendarViewArg = () =>
-  z
-    .enum(['compact', 'full', 'brief'])
-    .optional()
-    .describe(
-      'Response shape. "compact" (default) strips image/avatar URLs; "full" returns SchoolPass\'s payload ' +
-        'untouched; "brief" returns one line per day entry: <change> <side> — <YYYY-MM-DD or "no date"> — ' +
-        '<default|changed>, plus " — <activity name>" on a changed activity day (the name from the student\'s ' +
-        'activity list, sanitized, at most 40 chars); a range with no entries answers the single line "-- none".',
-    );
+  briefViewParam(
+    ['compact', 'full'],
+    `${SPS_VIEW_NOTE} A brief line is <change> <side> — <YYYY-MM-DD or "no date"> — <default|changed>, plus ` +
+      '" — <activity name>" on a changed activity day (the name from the student\'s activity list, sanitized, ' +
+      'at most 40 chars).',
+  );
 
 export function registerDismissalTools(
   server: McpServer,
@@ -154,7 +157,7 @@ export function registerDismissalTools(
         startDate: start_date ?? schoolToday(),
         endDate: end_date ?? shiftIsoDate(schoolToday(), 14),
       });
-      if (view === 'brief') {
+      if (isBriefView(view)) {
         const days = (data as { dailyList?: unknown } | undefined)?.dailyList;
         const list = Array.isArray(days) ? (days as unknown[]) : [];
         const labels = await activityLabels(client, studentId, list);
@@ -162,8 +165,8 @@ export function registerDismissalTools(
           const moveTo = (d as { moveToId?: unknown } | null)?.moveToId;
           return calendarBriefLine(d, typeof moveTo === 'number' ? labels.get(moveTo) : undefined);
         });
-        // An empty range answers the contract's emptiness note, never empty text.
-        return { content: [{ type: 'text' as const, text: lines.length ? lines.join('\n') : '-- none' }] };
+        // An empty range answers the contract's `-- none` note, never empty text.
+        return briefResult(lines, { whoWrote: 'Activity names are written by school staff.' });
       }
       return viewResponse(view, data, { untrusted: true });
     },

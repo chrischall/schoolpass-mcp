@@ -277,13 +277,24 @@ describe('the student subject enum', () => {
   });
 });
 
+/**
+ * The brief answer's lines: the mcp-utils brief contract wraps them, as `data`,
+ * in the untrusted-content envelope (activity names are written by school staff).
+ */
+function briefData(res: { content?: unknown }): string[] {
+  const text = (res.content as Array<{ type: string; text: string }>)[0]!.text;
+  const body = JSON.parse(text) as { untrusted_content?: boolean; data?: unknown };
+  expect(body.untrusted_content).toBe(true);
+  return body.data as string[];
+}
+
 describe('view: brief on the calendar', () => {
   it('answers one line per day entry, ≤ 120 chars, title — date — status', async () => {
     const { h } = await served();
     const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
     await h.close();
-    const text = (res.content as Array<{ type: string; text: string }>)[0]!.text;
-    const lines = text.split('\n');
+    const lines = briefData(res);
+    const text = lines.join('\n');
     expect(lines).toHaveLength(CALENDAR.dailyList.length);
     for (const line of lines) {
       expect(line.length).toBeLessThanOrEqual(120);
@@ -313,7 +324,7 @@ describe('view: brief on the calendar', () => {
     const { h } = await served(null, client);
     const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
     await h.close();
-    expect((res.content as Array<{ text: string }>)[0]!.text).toBe('-- none');
+    expect(briefData(res)).toEqual(['-- none']);
   });
 });
 
@@ -351,7 +362,7 @@ describe('view: brief on the calendar — activity labels', () => {
     const res = await h.callTool('schoolpass_get_calendar', { student_id: 101, view: 'brief' });
     await h.close();
     expect(res.isError).toBeFalsy();
-    return (res.content as Array<{ text: string }>)[0]!.text.split('\n');
+    return briefData(res);
   }
 
   it('labels a changed activity line with the activity name, and only that line', async () => {
