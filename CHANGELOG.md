@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1](https://github.com/chrischall/schoolpass-mcp/compare/v1.2.0...v1.2.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#135](https://github.com/chrischall/schoolpass-mcp/issues/135)) ([e111931](https://github.com/chrischall/schoolpass-mcp/commit/e11193184466bb8ef479082b04fe98ea3bf2eb36))
+* **deps:** bump mcp-utils to 3.13.1 and address 3.13 kit review follow-ups ([#138](https://github.com/chrischall/schoolpass-mcp/issues/138)) ([6396eee](https://github.com/chrischall/schoolpass-mcp/commit/6396eeee436aa497d11eb6593ca546026e7d1b0c))
+
 ## [1.2.0](https://github.com/chrischall/schoolpass-mcp/compare/v1.1.2...v1.2.0) (2026-12-03)
 
 
