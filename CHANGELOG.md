@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.0](https://github.com/chrischall/schoolpass-mcp/compare/v1.2.0...v1.3.0) (2026-12-16)
+
+
+### Features
+
+* **changes:** refuse same-day activity changes after the school submission cutoff ([#141](https://github.com/chrischall/schoolpass-mcp/issues/141)) ([00ceb1f](https://github.com/chrischall/schoolpass-mcp/commit/00ceb1ff0a081d659d8f400bd2536d0308042ce5))
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#135](https://github.com/chrischall/schoolpass-mcp/issues/135)) ([e111931](https://github.com/chrischall/schoolpass-mcp/commit/e11193184466bb8ef479082b04fe98ea3bf2eb36))
+* **deps:** bump mcp-utils to 3.13.1 and address 3.13 kit review follow-ups ([#138](https://github.com/chrischall/schoolpass-mcp/issues/138)) ([6396eee](https://github.com/chrischall/schoolpass-mcp/commit/6396eeee436aa497d11eb6593ca546026e7d1b0c))
+* **deps:** bump mcp-utils to 3.14.0 ([#142](https://github.com/chrischall/schoolpass-mcp/issues/142)) ([1beb93b](https://github.com/chrischall/schoolpass-mcp/commit/1beb93b0b68ce15329f6938d4f2421a0510b6708))
+
 ## [1.2.0](https://github.com/chrischall/schoolpass-mcp/compare/v1.1.2...v1.2.0) (2026-12-03)
 
 
