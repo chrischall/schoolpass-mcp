@@ -89,7 +89,7 @@ it, so this server always passes it.
 | `dismissal/getDismissalLocations` | — | Array of `DismissalLocation` (id, name, locationTypeId, pickupAreaId, dismissalSessionTimeId). Verified live. |
 | `SchoolInfo/GetBasicSchoolInfo` | `schoolCode` | Basic school info: `name`, `phone`, `vehicleIdMethod`, `carpoolType`, image-availability flags (needs bearer). Verified live. |
 | `activity/getactivitiesforstudent` | `studentid, forparents=True` | The activities (aftercare, clubs, sports) a student may be moved to: `id` (the Activity change's `moveToId`), `name`, meeting-weekday flags, season span, times. Per student; cached per student for the process. Used by `schoolpass_list_activities`, activity submits, and the calendar's brief-view activity names. Verified live. |
-| `v1/admin/cutofftimes` | `schoolCode` | Per-weekday early-pickup cutoff (see "Writes"). Admin path, parent-readable. Verified live. |
+| `v1/admin/cutofftimes` | `schoolCode` | Per-weekday cutoffs: early-pickup time and same-day submission deadline (see "Writes"). Admin path, parent-readable. Verified live. |
 
 The writes this server uses (each confirm-gated, each verified live):
 
@@ -190,8 +190,26 @@ Despite the admin path a parent token reads it (verified live, school 1183,
   cutoff), while 14:00 for the same day went through and verified. Times
   between 14:01 and 14:10 have not been tried live. The boundary is assumed to
   be inclusive.
-- `amCutoff` / `pmCutoff` are probably same-day submission deadlines for
-  arrival/dismissal changes. That is UNVERIFIED and not used.
+- `pmCutoff` is the latest time of day a dismissal change **for that same day**
+  may be submitted, compared in school-local time. SchoolPass refuses a later
+  one with the SAME 400 text as a too-late `earlyPickup`. Verified live for a
+  departure-side activity change only: on 2026-12-15 one sent at 20:20 was
+  refused, while one on 2026-10-26 saved at 14:35 had been accepted. (14:35
+  local is past 14:55 read as UTC, so the comparison is not in UTC.) The exact
+  minute is not proven: nothing between 14:35 and 20:20 has been tried. Carpool
+  and bus changes are assumed to behave the same but are UNVERIFIED.
+- The submit tool refuses a same-day, departure-side activity change past
+  `pmCutoff` before any confirmToken, with `CHANGE_AFTER_SUBMISSION_CUTOFF`
+  (`cutoff`, `now`). It translates the server's 400 into the same error for
+  activity, carpool and bus changes, and for an early dismissal sent after
+  `pmCutoff`. "Now" needs the school's timezone: with `SCHOOLPASS_TIMEZONE`
+  unset on a server running in UTC, the up-front check is skipped.
+- `amCutoff` is probably the same deadline for arrival-side changes. That is
+  UNVERIFIED and not used. It does not block departure-side changes: same-day
+  activity and early-dismissal changes have been saved after it.
+- Submitting uses the change types listed above (LateArrival=2, Activity=5).
+  `PickupChange/GetChanges` reports `changeType` in a DIFFERENT numbering
+  (activity=2, early dismissal=5), so never copy a value from one to the other.
 - Other places checked, none of which carry the limit: `Config/configsettings`,
   `Config/psasettings` (only `showChangeEarlyDismissal: true`),
   `dismissal/getDismissalSessionTimes` (empty), every dismissal location's

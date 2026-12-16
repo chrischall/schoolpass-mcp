@@ -3,7 +3,7 @@ import { todayIso } from '@chrischall/mcp-utils';
 import { createTestHarness } from '@chrischall/mcp-utils/test';
 import type { SchoolPassClient } from '../src/client.js';
 import { SchoolPassConfigError } from '../src/config.js';
-import { schoolToday } from '../src/dates.js';
+import { schoolClock, schoolToday } from '../src/dates.js';
 import { registerDismissalTools } from '../src/tools/dismissal.js';
 
 // fleet-audit#689: a hosted server runs in UTC, so "today" read off the process
@@ -25,6 +25,34 @@ describe('schoolToday', () => {
     expect(() => schoolToday({ SCHOOLPASS_TIMEZONE: 'Mars/Olympus' }, EVENING_EASTERN)).toThrow(
       SchoolPassConfigError,
     );
+  });
+});
+
+describe('schoolClock', () => {
+  it('gives the date and 24-hour time in SCHOOLPASS_TIMEZONE', () => {
+    expect(schoolClock({ SCHOOLPASS_TIMEZONE: 'America/New_York' }, EVENING_EASTERN)).toEqual({
+      date: '2026-03-09',
+      time: '21:30',
+    });
+    expect(schoolClock({ SCHOOLPASS_TIMEZONE: 'UTC' }, EVENING_EASTERN)).toEqual({ date: '2026-03-10', time: '01:30' });
+  });
+
+  it('writes midnight as 00, never 24', () => {
+    expect(schoolClock({ SCHOOLPASS_TIMEZONE: 'UTC' }, new Date('2026-03-10T00:05:00Z'))?.time).toBe('00:05');
+  });
+
+  it('uses the local zone when unset', () => {
+    expect(schoolClock({}, EVENING_EASTERN, 'America/Chicago')).toEqual({ date: '2026-03-09', time: '20:30' });
+  });
+
+  // A hosted server's own zone is UTC, which says nothing about the school:
+  // 10 AM Eastern would read as 15:00 and look past an afternoon cutoff.
+  it.each(['UTC', 'Etc/UTC', 'GMT'])('is unknown when unset on a server running in %s', (zone) => {
+    expect(schoolClock({}, EVENING_EASTERN, zone)).toBeUndefined();
+  });
+
+  it('rejects a timezone that is not an IANA zone', () => {
+    expect(() => schoolClock({ SCHOOLPASS_TIMEZONE: 'Mars/Olympus' }, EVENING_EASTERN)).toThrow(SchoolPassConfigError);
   });
 });
 
