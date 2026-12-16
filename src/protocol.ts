@@ -127,6 +127,12 @@ export const ENDPOINTS = {
   parentProfile: 'parent/profile',
   parentStudents: 'parent/getstudents',
   parentDrivers: 'parent/parentdrivers',
+  /** `POST` a new driver (`ParentProfile` body). UNVERIFIED live for a parent token. */
+  addDriver: 'parent/parentdriver',
+  /** `DELETE` a driver by `memberId`. UNVERIFIED live for a parent token. */
+  deleteDriver: 'parent/DeleteDriver',
+  /** `PUT` one mode × type notification setting. Verified live for a driver's texts. */
+  notificationPermission: 'User/notificationPermission',
   studentCalendar: 'Student/StudentCalendar',
   pickupChanges: 'PickupChange/GetChanges',
   pickupChangesSince: 'PickupChange/GetChangesSince',
