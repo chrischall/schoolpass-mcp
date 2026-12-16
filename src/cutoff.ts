@@ -1,5 +1,7 @@
 /**
- * The latest pickup time SchoolPass accepts for an early dismissal.
+ * The school's cutoffs: the latest pickup time SchoolPass accepts for an early
+ * dismissal, and (`resolvePmCutoff`) the latest time a same-day dismissal
+ * change may be submitted.
  *
  * SchoolPass rejects an early dismissal whose requested pickup time is later
  * than the school's per-weekday `earlyPickup` cutoff, with
@@ -82,6 +84,34 @@ function isoWeekday(isoDate: string): number {
 }
 
 /**
+ * One of the school's cutoffs for `date`'s weekday, read live, as `HH:MM` —
+ * `undefined` when the setting cannot be read, has no row for the weekday, or
+ * holds something that is not a time. Never throws: an unknown cutoff skips
+ * the up-front check, and SchoolPass still enforces its own.
+ */
+async function readSchoolCutoff(
+  client: SchoolPassClient,
+  date: string,
+  field: 'earlyPickup' | 'pmCutoff',
+): Promise<string | undefined> {
+  try {
+    const rows = await client.get(ENDPOINTS.cutoffTimes, { schoolCode: client.schoolCode });
+    if (!Array.isArray(rows)) return undefined;
+    const weekday = isoWeekday(date);
+    // `day` is .NET DayOfWeek (Sunday=0 … Saturday=6); Monday–Saturday
+    // agree with ISO, so only Sunday needs both spellings.
+    const row = rows.find((r): r is Record<string, unknown> => {
+      if (typeof r !== 'object' || r === null) return false;
+      const day = Number((r as Record<string, unknown>)['day']);
+      return day === weekday || (weekday === 7 && day === 0);
+    });
+    return parseSchoolClock(row?.[field]) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The early-dismissal cutoff that applies to `date`: the school's live
  * `earlyPickup` for that weekday, else the env fallback, else `undefined`.
  */
@@ -90,23 +120,17 @@ export async function resolveEarlyDismissalCutoff(
   date: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<EarlyDismissalCutoff | undefined> {
-  try {
-    const rows = await client.get(ENDPOINTS.cutoffTimes, { schoolCode: client.schoolCode });
-    if (Array.isArray(rows)) {
-      const weekday = isoWeekday(date);
-      // `day` is .NET DayOfWeek (Sunday=0 … Saturday=6); Monday–Saturday
-      // agree with ISO, so only Sunday needs both spellings.
-      const row = rows.find((r): r is Record<string, unknown> => {
-        if (typeof r !== 'object' || r === null) return false;
-        const day = Number((r as Record<string, unknown>)['day']);
-        return day === weekday || (weekday === 7 && day === 0);
-      });
-      const latest = parseSchoolClock(row?.['earlyPickup']);
-      if (latest !== null) return { latest, source: 'school' };
-    }
-  } catch {
-    // Unreadable school setting: the fallback below still guards the write,
-    // and SchoolPass's own 400 is translated if it disagrees.
-  }
-  return earlyDismissalLatestFromEnv(env);
+  const latest = await readSchoolCutoff(client, date, 'earlyPickup');
+  return latest === undefined ? earlyDismissalLatestFromEnv(env) : { latest, source: 'school' };
+}
+
+/**
+ * The school's `pmCutoff` for `date`'s weekday: the latest time of day a
+ * dismissal change FOR THAT SAME DAY may be submitted. Verified live for a
+ * departure-side activity change (issue #124): one saved at 14:35 was
+ * accepted, one sent at 20:20 was refused, with `pmCutoff` at 14:55. No env
+ * fallback: unknown simply means no up-front check.
+ */
+export function resolvePmCutoff(client: SchoolPassClient, date: string): Promise<string | undefined> {
+  return readSchoolCutoff(client, date, 'pmCutoff');
 }

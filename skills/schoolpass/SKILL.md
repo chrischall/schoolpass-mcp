@@ -42,7 +42,7 @@ Anywhere else, add it to `.mcp.json` in your project (or `~/.claude.json`):
 | `SCHOOLPASS_PASSWORD` | no | Your SchoolPass account password. Stored by the host, sent only to SchoolPass's login endpoint. |
 | `SCHOOLPASS_SCHOOL_CODE` | no | The numeric school id SchoolPass uses (the AppCode / appCode value; e.g. 1183 for Scholars Academy). |
 | `SCHOOLPASS_API_HOST` | no | Override the regional API host if your school is on a different shard (default busapi-east16-ss.school-pass.net). Must be an https *.school-pass.net host. |
-| `SCHOOLPASS_TIMEZONE` | no | The school's IANA timezone (e.g. America/New_York), used for the "today" default of the calendar and pickup-change reads. Defaults to the server's local zone; set it when the server runs elsewhere (a hosted server runs in UTC, so evening defaults would otherwise point at tomorrow). |
+| `SCHOOLPASS_TIMEZONE` | no | The school's IANA timezone (e.g. America/New_York), used for the "today" default of the calendar and pickup-change reads, and to tell whether the school's deadline for same-day changes has passed (that check is skipped when this is unset on a server running in UTC). Defaults to the server's local zone; set it when the server runs elsewhere (a hosted server runs in UTC, so evening defaults would otherwise point at tomorrow). |
 | `SCHOOLPASS_SESSION_CACHE` | no | Set to false to disable the on-disk session cache and re-authenticate on every process start. Defaults to enabled. |
 | `SCHOOLPASS_SESSION_FILE` | no | Absolute path for the session cache file. Defaults to $MCP_DATA_DIR/.schoolpass-mcp/session.json. |
 | `SCHOOLPASS_EARLY_DISMISSAL_LATEST` | no | Fallback latest pickup time (24-hour HH:MM) for an early dismissal, used only when the school's own early-pickup cutoff cannot be read from SchoolPass. No default: unset, an unreadable school cutoff is simply not checked up front. |
@@ -219,6 +219,12 @@ Results that carry third-party text say so up front. Names, messages, titles, de
   `latestAllowed`; offer the user that time or a call to the school. The limit
   is on the pickup time, not on when the request is sent — submitting earlier
   in the day does not help.
+- **Same-day changes have a submission deadline.** An activity change for today
+  sent after the school's cutoff comes back BEFORE any preview as
+  `CHANGE_AFTER_SUBMISSION_CUTOFF` with `cutoff` and `now`; a carpool or bus
+  change may get the same error at submit. Unlike the early-dismissal limit,
+  this one IS about when the request is sent. Do not retry: tell the user to
+  contact the school.
 - **Activity changes: list activities first.** Before any `change_type:
   "activity"` submit, call `schoolpass_list_activities` for THAT student (the
   list is per student) and use the activity's exact name or id. It exposes

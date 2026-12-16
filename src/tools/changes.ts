@@ -69,9 +69,9 @@ import type { CallToolResult, McpServer, ServerContext } from '@modelcontextprot
 import { z } from 'zod';
 import { AdType, ENDPOINTS, SchoolPassApiError, SchoolPassTimeoutError, StudentChangeType } from '../protocol.js';
 import { buildCancelOccurrencesBody, type SchoolPassClient } from '../client.js';
-import { schoolToday } from '../dates.js';
+import { schoolClock, schoolToday } from '../dates.js';
 import { activityMeetsOn, inSpan, resolveActivity, type Activity } from '../activities.js';
-import { parseTimeOfDay, resolveEarlyDismissalCutoff, type EarlyDismissalCutoff } from '../cutoff.js';
+import { parseTimeOfDay, resolveEarlyDismissalCutoff, resolvePmCutoff, type EarlyDismissalCutoff } from '../cutoff.js';
 import { fenceConfirmationGate, spsUntrustedResult } from '../view.js';
 import { schoolMeta } from './hints.js';
 
@@ -292,7 +292,89 @@ function serverCutoffError(requested: string, cutoff: EarlyDismissalCutoff | und
   });
 }
 
-/** SchoolPass's 400 for an early dismissal past the cutoff. */
+/** Where a change for `date` stands against the school's same-day deadline. */
+interface SubmissionDeadline {
+  /** The school's `pmCutoff`; `null` when unknown or when `date` is not today. */
+  cutoff: string | null;
+  /** School-local time; `null` when the school's timezone is unknown. */
+  now: string | null;
+  passed: boolean;
+}
+
+/**
+ * Compare now, in the school's timezone, with `pmCutoff` — which limits only
+ * changes for the SAME day, so it is read only when `date` is today. The
+ * cutoff minute itself is let through; SchoolPass decides it.
+ */
+async function submissionDeadline(client: SchoolPassClient, date: string): Promise<SubmissionDeadline> {
+  const clock = schoolClock();
+  if (clock?.date !== date) return { cutoff: null, now: clock?.time ?? null, passed: false };
+  const cutoff = (await resolvePmCutoff(client, date)) ?? null;
+  // Both are zero-padded 24-hour HH:MM, so they compare as text.
+  return { cutoff, now: clock.time, passed: cutoff !== null && clock.time > cutoff };
+}
+
+/**
+ * The CHANGE_AFTER_SUBMISSION_CUTOFF refusal. The opposite of
+ * EARLY_DISMISSAL_AFTER_CUTOFF: this limit IS on when the change is submitted.
+ */
+function submissionCutoffError(
+  date: string,
+  deadline: SubmissionDeadline,
+  opts: { refusedBySchool: boolean; several: boolean },
+): CallToolResult {
+  const { cutoff, now, passed } = deadline;
+  const known =
+    cutoff === null
+      ? ' The deadline that applies could not be determined.'
+      : passed
+        ? ` The school stops taking same-day dismissal changes at ${cutoff}, and it is now ${now} there.`
+        : ` The school's published same-day cutoff, ${cutoff}, has not passed (it is now ${now} there), so ` +
+          'another limit may apply.';
+  return structuredError({
+    code: 'CHANGE_AFTER_SUBMISSION_CUTOFF',
+    message:
+      (opts.refusedBySchool
+        ? `SchoolPass refused the change for ${date} with "after the cutoff time".`
+        : `It is too late to submit this change for ${date}.`) +
+      known +
+      (cutoff !== null && !passed ? ' ' : ' The limit is on WHEN the change is submitted. ') +
+      (opts.refusedBySchool ? 'Nothing was recorded.' : 'Nothing was sent and no confirmation was issued.'),
+    date,
+    cutoff,
+    now,
+    suggestion:
+      `Contact the school directly about ${date}; do not retry it here.` +
+      (opts.several ? ' The other dates can still be submitted without it.' : ''),
+  });
+}
+
+/**
+ * SchoolPass's cutoff 400, translated — or `undefined` to surface it as it is.
+ * The one wording covers two limits. For an early dismissal it is the pickup
+ * time, unless the same-day deadline has passed: the pickup time was already
+ * checked in phase 1, so then the deadline is the likelier cause. For the
+ * dismissal moves it is the deadline. Arrival-side changes, absences and the
+ * rest have no confirmed meaning (issue #124) and keep SchoolPass's words.
+ */
+async function translateCutoffRejection(
+  client: SchoolPassClient,
+  err: unknown,
+  p: { type: string; adType: number; date: string; timeOfDay?: string; cutoff?: EarlyDismissalCutoff; several: boolean },
+): Promise<CallToolResult | undefined> {
+  if (!isCutoffRejection(err)) return undefined;
+  const early = p.type === 'early_dismissal';
+  const move = p.type === 'activity' || p.type === 'carpool' || p.type === 'bus';
+  if (!early && !(move && p.adType !== AdType.Arrival)) return undefined;
+  // A bad SCHOOLPASS_TIMEZONE must not hide the refusal behind a config error.
+  const deadline = await submissionDeadline(client, p.date).catch(
+    (): SubmissionDeadline => ({ cutoff: null, now: null, passed: false }),
+  );
+  if (early && !deadline.passed) return serverCutoffError(p.timeOfDay!, p.cutoff);
+  return submissionCutoffError(p.date, deadline, { refusedBySchool: true, several: p.several });
+}
+
+/** SchoolPass's 400 for a change past one of the school's cutoffs. */
 function isCutoffRejection(err: unknown): boolean {
   return err instanceof SchoolPassApiError && err.status === 400 && /after the cutoff time/i.test(err.message);
 }
@@ -480,6 +562,9 @@ export function registerChangeTools(server: McpServer, client: SchoolPassClient)
         "school (read live from the school's SchoolPass settings, for every date). A later pickup time is " +
         'rejected before confirmation with error code EARLY_DISMISSAL_AFTER_CUTOFF and latestAllowed — the limit ' +
         'is on the pickup time, not on when the request is submitted. ' +
+        'SAME-DAY changes have a submission deadline set by the school: an activity change for today sent after it ' +
+        'is refused before confirmation with CHANGE_AFTER_SUBMISSION_CUTOFF (cutoff, now); SchoolPass may refuse a ' +
+        'carpool or bus change the same way at submit. Tell the parent to contact the school; do not retry. ' +
         CONFIRM_NOTE +
         ' Once confirmed it submits and then re-reads the calendar to show the change landed ' +
         '(verified:true); if the re-read fails or does not show it yet the result is verified:false — the ' +
@@ -662,6 +747,20 @@ export function registerChangeTools(server: McpServer, client: SchoolPassClient)
       const changeType = CHANGE_TYPES[args.change_type];
       const adType = AD_TYPES[args.ad_type];
 
+      // A same-day activity change past the school's pmCutoff is refused by
+      // SchoolPass at submit; say so here, before a token exists. Only the
+      // combination verified live (activity, departure side) is refused up
+      // front — others are left to SchoolPass, whose 400 is translated.
+      if (args.change_type === 'activity' && adType === AdType.Departure) {
+        const today = schoolClock()?.date;
+        if (today !== undefined && dates.includes(today)) {
+          const deadline = await submissionDeadline(client, today);
+          if (deadline.passed) {
+            return submissionCutoffError(today, deadline, { refusedBySchool: false, several: dates.length > 1 });
+          }
+        }
+      }
+
       // Ownership first: a foreign student_id is refused before its calendar
       // (or activity list) is ever read — those routes take an arbitrary id.
       const student = await requireStudent(client, args.student_id);
@@ -802,11 +901,12 @@ export function registerChangeTools(server: McpServer, client: SchoolPassClient)
         // happened" and invite the duplicate-change retry, so the honest
         // answer — unknown — is reported as a result, not an error. A real
         // rejection (400/500) means the write did NOT land and surfaces as usual.
-        // SchoolPass's cutoff 400 is translated: its wording sends a parent
-        // after a submission deadline when the problem is the pickup time.
-        if (args.change_type === 'early_dismissal' && args.time_of_day !== undefined && isCutoffRejection(err)) {
-          return serverCutoffError(args.time_of_day, cutoffs.get(date));
-        }
+        // SchoolPass's cutoff 400 is translated: one wording covers both a
+        // too-late pickup time and a missed submission deadline.
+        const translated = await translateCutoffRejection(client, err, {
+          type: args.change_type, adType, date, timeOfDay: args.time_of_day, cutoff: cutoffs.get(date), several: false,
+        });
+        if (translated) return translated;
         if (!outcomeUnknown(err)) throw err;
         return spsUntrustedResult({
           submitted: 'unknown',
@@ -975,9 +1075,10 @@ export function registerChangeTools(server: McpServer, client: SchoolPassClient)
           break;
         }
         if (i === 0) {
-          if (type === 'early_dismissal' && isCutoffRejection(err)) {
-            return serverCutoffError(String(change['timeOfDay']), p.firstCutoff);
-          }
+          const translated = await translateCutoffRejection(client, err, {
+            type, adType: p.adType, date, timeOfDay: String(change['timeOfDay']), cutoff: p.firstCutoff, several: true,
+          });
+          if (translated) return translated;
           throw err;
         }
         failed = { date, error: String(err) };

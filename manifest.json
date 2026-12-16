@@ -125,7 +125,7 @@
     "schoolpass_timezone": {
       "type": "string",
       "title": "School timezone (optional)",
-      "description": "The school's IANA timezone (e.g. America/New_York), used for the \"today\" default of the calendar and pickup-change reads. Defaults to the server's local zone; set it when the server runs elsewhere (a hosted server runs in UTC, so evening defaults would otherwise point at tomorrow).",
+      "description": "The school's IANA timezone (e.g. America/New_York), used for the \"today\" default of the calendar and pickup-change reads, and to tell whether the school's deadline for same-day changes has passed (that check is skipped when this is unset on a server running in UTC). Defaults to the server's local zone; set it when the server runs elsewhere (a hosted server runs in UTC, so evening defaults would otherwise point at tomorrow).",
       "required": false
     },
     "schoolpass_session_cache": {

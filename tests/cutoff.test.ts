@@ -6,6 +6,7 @@ import {
   parseSchoolClock,
   parseTimeOfDay,
   resolveEarlyDismissalCutoff,
+  resolvePmCutoff,
 } from '../src/cutoff.js';
 
 describe('parseTimeOfDay', () => {
@@ -133,5 +134,27 @@ describe('resolveEarlyDismissalCutoff', () => {
     expect(await resolveEarlyDismissalCutoff(oddRows, '2026-11-20', {})).toEqual({ latest: '13:30', source: 'school' });
     const { client: notList } = cutoffClient(() => ({ error: 'nope' }));
     expect(await resolveEarlyDismissalCutoff(notList, '2026-11-20', {})).toBeUndefined();
+  });
+});
+
+describe('resolvePmCutoff', () => {
+  it("reads the school's pmCutoff for the date's weekday", async () => {
+    const { client, paths } = cutoffClient(() =>
+      LIVE_CUTOFFS.map((c) => (c.day === 5 ? { ...c, pmCutoff: '1:30 PM' } : c)),
+    );
+    expect(await resolvePmCutoff(client, '2026-11-20')).toBe('13:30');
+    expect(await resolvePmCutoff(client, '2026-11-19')).toBe('14:55');
+    expect(paths).toEqual([ENDPOINTS.cutoffTimes, ENDPOINTS.cutoffTimes]);
+  });
+
+  it('is unknown when the read fails, the weekday has no row, or the value is unreadable', async () => {
+    const { client: down } = cutoffClient(() => {
+      throw new Error('HTTP 403');
+    });
+    expect(await resolvePmCutoff(down, '2026-11-20')).toBeUndefined();
+    const { client: noDay } = cutoffClient(() => LIVE_CUTOFFS);
+    expect(await resolvePmCutoff(noDay, '2026-11-21')).toBeUndefined();
+    const { client: junk } = cutoffClient(() => [{ day: 5, pmCutoff: null }]);
+    expect(await resolvePmCutoff(junk, '2026-11-20')).toBeUndefined();
   });
 });
