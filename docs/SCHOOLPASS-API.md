@@ -5,7 +5,7 @@ reverse-engineered fleet repos, SchoolPass publishes an OpenAPI/Swagger spec, so
 most shapes come from there; the auth-response envelope and the parent tool
 shapes are additionally verified against a live parent account (see
 `scripts/live-check.mjs`). Every read tool's endpoint is confirmed live against a
-real parent account (school 1183), and so is every write path this server uses
+real parent account (school 1183), and so is every dismissal write this server uses
 (see "Writes" and "Activities, multi-date changes, and series cancel" below).
 
 ## Topology
@@ -91,7 +91,8 @@ it, so this server always passes it.
 | `activity/getactivitiesforstudent` | `studentid, forparents=True` | The activities (aftercare, clubs, sports) a student may be moved to: `id` (the Activity change's `moveToId`), `name`, meeting-weekday flags, season span, times. Per student; cached per student for the process. Used by `schoolpass_list_activities`, activity submits, and the calendar's brief-view activity names. Verified live. |
 | `v1/admin/cutofftimes` | `schoolCode` | Per-weekday cutoffs: early-pickup time and same-day submission deadline (see "Writes"). Admin path, parent-readable. Verified live. |
 
-The writes this server uses (each confirm-gated, each verified live):
+The dismissal writes this server uses (each confirm-gated, each verified live;
+the driver and notification writes are in "Drivers and notifications"; add and remove are NOT verified):
 
 | Endpoint | Method | Used by |
 |----------|--------|---------|
@@ -321,3 +322,47 @@ Returns `200` with an empty body.
 date and remains valid; the bulk call above is preferred for more than one.
 `schoolpass_cancel_dismissal_changes` uses the bulk call, always in its
 single-occurrence form with exactly the previewed occurrence ids.
+
+## Drivers and notifications — reads verified live 2026-12-15, edits verified, add/remove UNVERIFIED
+
+Both edits were sent live for an existing driver with the parent's token and
+confirmed by a re-read: SchoolPass accepts them although the portal offers no edit
+control. Adding and removing a driver have **not** been tried; those requests come
+from the SchoolPass web app's bundle (`schoolpass.cloud`, its admin screens) and
+the API spec.
+
+### Reads
+
+- `parent/parentdrivers` lists the whole family, the signed-in parent included.
+  Parent 1 has `primaryParentId: null`; a driver's is Parent 1's `parentId`.
+- `parent/profile?memberId=<driver>` works for each of them with the parent's
+  token and adds `notificationSettings`, `quickPIN` and the carpool.
+- **The profile answers `relationship: null` for a driver whose list record has
+  one.** Sending a profile back as read could erase it.
+- A person with no email is filed as `<digits>@noemail`.
+- Another household of the same student (the other Parent 1) has its own driver
+  list, which this account cannot see.
+
+### Who gets notified
+
+- Email: `optOutEmail` on the profile.
+- Texts and push: `notificationSettings[]`, `{ notificationMode,
+  userNotificationType, allow }`, in no fixed order. Modes: Email=1, Sms=2,
+  Push=3. Types: ALL=0, WellnessReminder=1, EnnMessage=2, EnnEmergency=3,
+  ActivityCheck=4, OffenderCheck=5. Live profiles carry Sms/ALL (the portal's
+  "Allow non-emergency text messages") and Push/1–5, never an Email entry.
+
+### What the portal lets a parent do (school 1183)
+
+Add and delete drivers. There is no edit control for an existing driver, and
+their Email Opt-out box is disabled. The parent's own name, login and phones are
+disabled too; only their text-message choice is open.
+
+### Writes
+
+| Endpoint | Method | Notes |
+|----------|--------|-------|
+| `parent/profile` | `PUT` | Verified live 2026-12-15 for a driver's `email` and `lastName`: nothing else moved (`otherPdNames` follows the name). **`relationship` is accepted and ignored**: null → text answered 200, but neither the list nor the profile showed it afterwards (2026-12-15). Other fields and `optOutEmail` not tried. The whole `ParentProfile` back with the change made. Used for driver details and `optOutEmail`. Sent with `skipNullQuickPin=true`: a person may have no PIN. |
+| `User/notificationPermission` | `PUT` | Query `UserType=3`, `InternalId`; body is ONE notification setting, numeric enums. Verified live 2026-12-15 for Sms/ALL on a driver, with the parent's token; push settings not tried. |
+| `parent/parentdriver` | `POST` | UNVERIFIED. New driver: `user.internalId: 0`, `parentId: 0`, `primaryParentId` = Parent 1's `parentId`, plus the carpool. |
+| `parent/DeleteDriver` | `DELETE` | UNVERIFIED. Query `memberId`. |

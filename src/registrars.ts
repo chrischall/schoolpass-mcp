@@ -10,11 +10,12 @@
  * story: prove you're connected, look at your students, then at their schedule
  * and the activities they can be moved to, then change it.
  *
- * The surface is parent-scoped. All tools are read-only except the three
- * confirm-gated writes in `./tools/changes.ts`: `schoolpass_submit_dismissal_change`
+ * The surface is parent-scoped. All tools are read-only except the confirm-gated
+ * writes: the four in `./tools/drivers.ts` (add, update and remove a driver, set
+ * a person's notifications) and the three in `./tools/changes.ts`: `schoolpass_submit_dismissal_change`
  * (whose body shape is derived from the SchoolPass app's own request),
  * `schoolpass_cancel_dismissal_change` and `schoolpass_cancel_dismissal_changes`
- * (both annotated destructive). Each returns a
+ * (all annotated destructive). Each returns a
  * preview plus a single-use `confirmToken` and only writes on a repeat call with
  * that token. The `.mcpb` manifest's `tools` array mirrors this roster
  * (asserted in tests/index.test.ts).
@@ -25,6 +26,7 @@ import type { SchoolPassClient } from './client.js';
 import { registerActivityTools } from './tools/activities.js';
 import { registerChangeTools } from './tools/changes.js';
 import { registerDismissalTools } from './tools/dismissal.js';
+import { registerDriverTools } from './tools/drivers.js';
 import { registerParentTools } from './tools/parent.js';
 import { registerSessionTools } from './tools/session.js';
 import type { StudentDirectory } from './students.js';
@@ -39,6 +41,7 @@ export function toolRegistrars(students: StudentDirectory | null): ToolRegistrar
   return [
     registerSessionTools,
     registerParentTools,
+    registerDriverTools,
     (server, client) => registerDismissalTools(server, client, students),
     (server, client) => registerActivityTools(server, client, students),
     registerChangeTools,

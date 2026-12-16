@@ -8,7 +8,8 @@ email and password (no browser, no extension).
 > Developed and maintained by AI (Claude Code). Use at your own discretion.
 
 Parent-scoped: read tools plus confirm-gated dismissal-change writes — submit
-(one date or many), cancel one date, and cancel several dates of a series.
+(one date or many), cancel one date, and cancel several dates of a series — and
+confirm-gated driver and notification changes.
 
 ## Tools
 
@@ -19,6 +20,11 @@ Parent-scoped: read tools plus confirm-gated dismissal-change writes — submit
 | `schoolpass_list_students` | Your linked students — name, grade, home dismissal location, aftercare. |
 | `schoolpass_get_profile` | The parent account profile. |
 | `schoolpass_list_drivers` | Authorized pickup drivers; `include_carpool: true` adds their carpools (other families' contact/vehicle fields dropped unless `view: "full"`). |
+| `schoolpass_list_notification_settings` | Who in the family gets notified: email, texts and each kind of push alert, for you and every driver. |
+| `schoolpass_set_notifications` | Turn one person's email, text or push notifications on or off (confirm-gated). |
+| `schoolpass_update_driver` | Edit a driver's name, email or phones (confirm-gated). SchoolPass ignores relationship edits. |
+| `schoolpass_add_driver` | Add an authorized pickup driver (confirm-gated). |
+| `schoolpass_remove_driver` | Remove an authorized pickup driver (confirm-gated). |
 | `schoolpass_get_calendar` | A student's arrival/dismissal calendar over a date range. `view: "brief"` gives one line per day, returned as `data: string[]` inside the untrusted-content envelope (`-- none` for an empty range); a changed activity day ends in the activity's name (from the student's activity list, sanitized, never the day's free-text description). |
 | `schoolpass_list_pickup_changes` | Pickup/dismissal changes for a student on a date. |
 | `schoolpass_list_dismissal_locations` | The school's dismissal locations, with ids. |
@@ -29,6 +35,16 @@ Parent-scoped: read tools plus confirm-gated dismissal-change writes — submit
 | `schoolpass_cancel_dismissal_changes` | Cancel several dates of one change series in one call — chosen `dates`, a `start_date`/`end_date` range, `all`, or all except `keep_dates` (confirm-gated: the preview lists every date cancelled and kept). |
 
 When the server can list your students at start, `student_id` on `schoolpass_get_calendar`, `schoolpass_list_pickup_changes` and `schoolpass_list_activities` is published as a string enum of their names (it was an integer id before). The names are the schema's contract; the server still accepts the integer student id from `schoolpass_list_students`, so a client that does not validate against the schema keeps working.
+
+## Drivers and notifications
+
+Editing a driver's email and text-message setting is proven on a live account.
+**Adding and removing a driver have not been tried live yet**; those requests come
+from SchoolPass's own web app and API spec. Each tool re-reads the account afterwards and reports what SchoolPass actually shows
+(`verified`, and `applied` / `not-applied` for each setting of an edit).
+
+Your own record is managed by the school: it cannot be edited or removed here,
+but you can change your own notifications.
 
 ## Changes on several dates
 

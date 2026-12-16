@@ -15,6 +15,7 @@ import { UNTRUSTED_CONTENT_RULE, UNTRUSTED_DESCRIPTION_SUFFIX } from '@chrischal
 import { createTestHarness, parseToolResult } from '@chrischall/mcp-utils/test';
 import type { SchoolPassClient } from '../src/client.js';
 import { ENDPOINTS } from '../src/protocol.js';
+import { registerDriverTools } from '../src/tools/drivers.js';
 import { registerParentTools } from '../src/tools/parent.js';
 import { registerDismissalTools } from '../src/tools/dismissal.js';
 import { registerChangeTools } from '../src/tools/changes.js';
@@ -51,12 +52,28 @@ function hostileClient(): SchoolPassClient {
     async getMemberId() {
       return 15348;
     },
-    async get(path: string) {
+    async get(path: string, query?: Record<string, unknown>) {
       if (path === ENDPOINTS.parentStudents) return STUDENTS;
       if (path === ENDPOINTS.studentCalendar) {
         if (deleted) return { dailyList: [] };
         return { dailyList: submitted ? [CHANGE] : [{ ...CHANGE, changeSeriesId: 27000 }] };
       }
+      // Two people: the signed-in parent and a driver whose free text is hostile.
+      const people = [15348, 90002].map((internalId) => ({
+        user: { userType: 3, internalId },
+        parentId: internalId + 1,
+        primaryParentId: internalId === 15348 ? null : 80009,
+        firstName: 'Dana',
+        lastName: String(internalId),
+        email: 'dana@example.test',
+        phoneNumber: '',
+        homePhone: '',
+        relationship: INJECTION,
+        optOutEmail: false,
+        notificationSettings: [],
+      }));
+      if (path === ENDPOINTS.parentDrivers) return people;
+      if (path === ENDPOINTS.parentProfile) return people.find((p) => p.user.internalId === query?.memberId);
       return [{ id: 1, name: INJECTION }];
     },
     async getActivities() {
@@ -76,6 +93,7 @@ function hostileClient(): SchoolPassClient {
 const READS: { tool: string; args?: Record<string, unknown> }[] = [
   { tool: 'schoolpass_list_students' },
   { tool: 'schoolpass_list_drivers', args: { include_carpool: true } },
+  { tool: 'schoolpass_list_notification_settings' },
   { tool: 'schoolpass_get_calendar', args: { student_id: 11278 } },
   { tool: 'schoolpass_list_pickup_changes', args: { student_id: 11278 } },
   { tool: 'schoolpass_list_dismissal_locations' },
@@ -87,6 +105,10 @@ const WRITES = [
   'schoolpass_submit_dismissal_change',
   'schoolpass_cancel_dismissal_change',
   'schoolpass_cancel_dismissal_changes',
+  'schoolpass_set_notifications',
+  'schoolpass_update_driver',
+  'schoolpass_add_driver',
+  'schoolpass_remove_driver',
 ];
 
 /** Tools that return only the parent's own data or this server's own state. */
@@ -97,6 +119,7 @@ async function harness() {
   return createTestHarness((s) => {
     registerSessionTools(s, client);
     registerParentTools(s, client);
+    registerDriverTools(s, client);
     registerDismissalTools(s, client);
     registerChangeTools(s, client);
     registerActivityTools(s, client);
@@ -183,6 +206,9 @@ describe('phase-1 confirmation previews — whose currentDay and wouldCancel car
   it.each([
     { tool: 'schoolpass_submit_dismissal_change', args: { student_id: 11278, date: '2026-09-14', change_type: 'carpool', move_to_id: 505 } },
     { tool: 'schoolpass_cancel_dismissal_change', args: { student_id: 11278, date: '2026-09-14' } },
+    { tool: 'schoolpass_update_driver', args: { driver_id: 90002, cell_phone: '555-010-0001' } },
+    { tool: 'schoolpass_set_notifications', args: { member_id: 90002, email: false } },
+    { tool: 'schoolpass_remove_driver', args: { driver_id: 90002 } },
   ])('$tool fences its phase-1 preview', async ({ tool, args }) => {
     const h = await harness();
     const raw = await h.callTool(tool, args);

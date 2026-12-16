@@ -237,7 +237,7 @@ async function requireStudent(client: SchoolPassClient, studentId: number): Prom
  * JSON `{ error: { code, message, … } }` body. Used for the early-dismissal
  * checks, which must say exactly which time to retry with.
  */
-function structuredError(error: { code: string; message: string } & Record<string, unknown>): CallToolResult {
+export function structuredError(error: { code: string; message: string } & Record<string, unknown>): CallToolResult {
   return { ...textResult({ error }), isError: true };
 }
 
@@ -380,7 +380,7 @@ function isCutoffRejection(err: unknown): boolean {
 }
 
 /** A request that may or may not have reached SchoolPass. */
-function outcomeUnknown(err: unknown): boolean {
+export function outcomeUnknown(err: unknown): boolean {
   return err instanceof SchoolPassTimeoutError || (err instanceof Error && err.name === 'AbortError');
 }
 
