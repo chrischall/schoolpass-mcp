@@ -20,7 +20,15 @@
 
 import { TokenManager } from '@chrischall/mcp-utils/session';
 import { createHash } from 'node:crypto';
-import { assertNotEdgeBlocked, buildQueryString, truncateErrorMessage } from '@chrischall/mcp-utils';
+import {
+  RateLimitError,
+  assertNotEdgeBlocked,
+  buildQueryString,
+  createThrottle,
+  parseRetryAfterMs,
+  truncateErrorMessage,
+  type Throttle,
+} from '@chrischall/mcp-utils';
 import {
   SchoolPassAuthRejectedError,
   login,
@@ -34,6 +42,7 @@ import {
   SchoolPassApiError,
   apiBaseUrl,
   buildHeaders,
+  defaultFetch,
   sendRequest,
   type FetchLike,
 } from './protocol.js';
@@ -97,16 +106,37 @@ export function buildCancelOccurrencesBody(args: {
   };
 }
 
+/** Default spacing between the starts of two requests to SchoolPass. */
+export const MIN_REQUEST_INTERVAL_MS = 250;
+/** How many times a rate-limited (429) read is sent again. Writes never are. */
+export const MAX_RATE_LIMIT_RETRIES = 2;
+/** The wait before a retry when a 429 names none. */
+export const DEFAULT_RATE_LIMIT_WAIT_MS = 2_000;
+/**
+ * The longest single wait a 429 may ask for and still be retried. Two of these
+ * keep a rate-limited call inside about 25 s; a longer Retry-After is reported
+ * at once rather than slept through.
+ */
+export const MAX_RATE_LIMIT_WAIT_MS = 10_000;
+
 export interface SchoolPassClientOptions {
   /** Injectable fetch (tests). */
   fetchImpl?: FetchLike;
   /** Injectable env (tests). */
   env?: NodeJS.ProcessEnv;
+  /** Minimum spacing between request starts (default {@link MIN_REQUEST_INTERVAL_MS}). */
+  minIntervalMs?: number;
+  /** Injectable wait used between rate-limit retries (tests). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export class SchoolPassClient {
-  private readonly fetchImpl?: FetchLike;
+  /** Every request — login, refresh, data and the healthcheck probe — goes
+   *  through this one paced fetch, so concurrent tool calls cannot burst. */
+  private readonly fetchImpl: FetchLike;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly throttle: Throttle;
+  private readonly sleep: (ms: number) => Promise<void>;
 
   private config: SchoolPassConfig | undefined;
   private tokens: TokenManager | undefined;
@@ -127,7 +157,10 @@ export class SchoolPassClient {
   private readonly activitiesCache = new Map<number, Activity[]>();
 
   constructor(opts: SchoolPassClientOptions = {}) {
-    this.fetchImpl = opts.fetchImpl;
+    const inner = opts.fetchImpl ?? defaultFetch;
+    this.throttle = createThrottle({ minIntervalMs: opts.minIntervalMs ?? MIN_REQUEST_INTERVAL_MS });
+    this.fetchImpl = (url, init) => this.throttle(() => inner(url, init));
+    this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.env = opts.env ?? process.env;
   }
 
@@ -284,13 +317,38 @@ export class SchoolPassClient {
       `${apiBaseUrl(config.apiHost)}${path}` +
       (opts.query ? buildQueryString(opts.query) : '');
 
-    const send = async (token: string) =>
+    const sendOnce = async (token: string) =>
       sendRequest(url, {
         method,
         headers: buildHeaders(config.schoolCode, { Authorization: `Bearer ${token}` }),
         body: opts.body,
         fetchImpl: this.fetchImpl,
       });
+    // A READ (GET) answered 429 is sent again — at most MAX_RATE_LIMIT_RETRIES
+    // times, after the wait the server asked for. A write (POST/PUT/DELETE) is
+    // never re-sent: its 429 is reported at once. Only 429: a 401 is the token
+    // manager's, and every other status is an answer. The login is never on
+    // this path, so a password is never re-posted because of a 429.
+    const retriable = method === 'GET';
+    const send = async (token: string) => {
+      for (let attempt = 0; ; attempt += 1) {
+        const res = await sendOnce(token);
+        if (res.status !== 429) return res;
+        const header = res.headers.get('retry-after');
+        const seconds = header === null ? NaN : Number(header.trim());
+        const asked = Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+        if (
+          !retriable ||
+          attempt >= MAX_RATE_LIMIT_RETRIES ||
+          (asked !== undefined && asked * 1000 > MAX_RATE_LIMIT_WAIT_MS)
+        ) {
+          throw new RateLimitError('SchoolPass', asked);
+        }
+        await this.sleep(
+          parseRetryAfterMs(header, { defaultMs: DEFAULT_RATE_LIMIT_WAIT_MS, capMs: MAX_RATE_LIMIT_WAIT_MS }),
+        );
+      }
+    };
 
     // TokenManager.withAuth owns the 401 policy: refresh once and replay once,
     // with no second refresh if a concurrent caller already rotated the token.

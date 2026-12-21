@@ -29,6 +29,9 @@ const env = {
   SCHOOLPASS_SCHOOL_CODE: '1183',
 };
 
+/** These tests script every response; request pacing has its own suite (pacing.test.ts). */
+const unpaced = { minIntervalMs: 0 };
+
 /** An unsigned JWT with the given exp (epoch seconds). Signature is irrelevant. */
 const jwt = (expSeconds: number): string => fakeJwt({ exp: expSeconds });
 
@@ -78,7 +81,7 @@ describe('SchoolPassClient.request', () => {
     const { fetchImpl, dataCalls } = scriptedFetch(() =>
       new Response(JSON.stringify([{ id: 1, firstName: 'Kid' }]), { status: 200 }),
     );
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const data = await client.get('parent/getstudents', { memberId: 5 });
     expect(data).toEqual([{ id: 1, firstName: 'Kid' }]);
     const { init, url } = dataCalls[0]!;
@@ -101,7 +104,7 @@ describe('SchoolPassClient.request', () => {
       }
       return new Response('[]', { status: 200 });
     };
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await Promise.all([client.get('a'), client.get('b'), client.get('c')]);
     expect(usersCalls.n).toBe(1);
   });
@@ -115,7 +118,7 @@ describe('SchoolPassClient.request', () => {
         ? new Response('unauthorized', { status: 401 })
         : new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const data = await client.get('parent/profile');
     expect(data).toEqual({ ok: true });
     expect(dataHits).toBe(2);
@@ -138,7 +141,7 @@ describe('SchoolPassClient.request', () => {
       if (url.includes('Auth/token/refresh')) refreshes += 1;
       return base(url, init);
     };
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await expect(client.get('parent/profile')).rejects.toMatchObject({ status: 401 });
     expect(refreshes).toBe(0);
     expect(dataHits).toBe(1);
@@ -152,7 +155,7 @@ describe('SchoolPassClient.request', () => {
           headers: { 'content-type': 'text/html', 'x-cache': 'Error from cloudfront' },
         }),
     );
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(EdgeBlockedError);
     expect(err).toMatchObject({ status: 401, vendor: 'CloudFront' });
@@ -172,7 +175,7 @@ describe('SchoolPassClient.request', () => {
           headers: { 'content-type': 'text/html', 'cf-mitigated': 'challenge', server: 'cloudflare' },
         }),
     );
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(EdgeBlockedError);
     expect(err).toMatchObject({ status: 403, vendor: 'Cloudflare' });
@@ -182,7 +185,7 @@ describe('SchoolPassClient.request', () => {
     // Every data hit 401s with a plain origin body: the refresh+replay also
     // 401s, and the caller must be told the credential was rejected.
     const { fetchImpl } = scriptedFetch(() => new Response('{"message":"Unauthorized"}', { status: 401 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(SchoolPassApiError);
     expect(err).not.toBeInstanceOf(EdgeBlockedError);
@@ -192,7 +195,7 @@ describe('SchoolPassClient.request', () => {
 
   it('exposes the authenticated identity', async () => {
     const { fetchImpl } = scriptedFetch(() => new Response('[]', { status: 200 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const id = await client.getIdentity();
     expect(id).toMatchObject({ userId: 5, userType: 3 });
     // A second ensureSession short-circuits on the existing token.
@@ -201,7 +204,7 @@ describe('SchoolPassClient.request', () => {
 
   it('stringifies a non-string (JSON) error body in the thrown message', async () => {
     const { fetchImpl } = scriptedFetch(() => new Response('{"error":"nope"}', { status: 500 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const err = (await client.get('parent/profile').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(SchoolPassApiError);
     expect(err.message).toContain('nope');
@@ -209,7 +212,7 @@ describe('SchoolPassClient.request', () => {
 
   it('exposes the parent memberId from the identity', async () => {
     const { fetchImpl } = scriptedFetch(() => new Response('[]', { status: 200 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     expect(await client.getMemberId()).toBe(5);
     // schoolCode is read twice — second read hits the cached config.
     expect(client.schoolCode).toBe(1183);
@@ -218,7 +221,7 @@ describe('SchoolPassClient.request', () => {
 
   it('sends a POST body through the post() convenience', async () => {
     const { fetchImpl, dataCalls } = scriptedFetch(() => new Response('{"ok":1}', { status: 200 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await client.post('some/write', { a: 1 });
     expect(dataCalls[0]!.init.method).toBe('POST');
     expect(dataCalls[0]!.init.body).toBe('{"a":1}');
@@ -226,7 +229,7 @@ describe('SchoolPassClient.request', () => {
 
   it('submitStudentChange attaches modifiedBy + parentMemberId (the parent id)', async () => {
     const { fetchImpl, dataCalls } = scriptedFetch(() => new Response('{"ok":1}', { status: 200 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await client.submitStudentChange({ studentId: 11278, changeType: 4 });
     const { url, init } = dataCalls[0]!;
     expect(url).toContain('/api/studentchange?');
@@ -237,7 +240,7 @@ describe('SchoolPassClient.request', () => {
 
   it('deleteStudentChange issues a DELETE with the change series query', async () => {
     const { fetchImpl, dataCalls } = scriptedFetch(() => new Response('{"ok":1}', { status: 200 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await client.deleteStudentChange({ changeSeriesId: 27074, changeType: 1, adType: 4, date: '2026-09-14' });
     const { url, init } = dataCalls[0]!;
     expect(init.method).toBe('DELETE');
@@ -257,7 +260,7 @@ describe('SchoolPassClient.request', () => {
         { status: 200 },
       ),
     );
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const list = await client.getActivities(11090);
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ id: 8896, daysOfWeek: [4], group: 'General', startDate: '2026-09-23' });
@@ -276,7 +279,7 @@ describe('SchoolPassClient.request', () => {
         ? new Response('boom', { status: 500 })
         : new Response(JSON.stringify([{ id: 1, name: 'Chess' }]), { status: 200 });
     });
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await expect(client.getActivities(7)).rejects.toBeInstanceOf(SchoolPassApiError);
     const first = await client.getActivities(7);
     const second = await client.getActivities(7);
@@ -289,7 +292,7 @@ describe('SchoolPassClient.request', () => {
 
   it('cancelChangeOccurrences PUTs the single-occurrence bulk cancel and accepts an empty 200', async () => {
     const { fetchImpl, dataCalls } = scriptedFetch(() => new Response(null, { status: 200 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const result = await client.cancelChangeOccurrences({ studentId: 11090, pickupChangeIds: [82448, 82449] });
     expect(result).toBe('');
     const { url, init } = dataCalls[0]!;
@@ -328,7 +331,7 @@ describe('SchoolPassClient.request', () => {
       return new Response('', { status: 200 });
     };
     const bodies: Record<string, unknown>[] = [];
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await client.cancelChangeOccurrences({ studentId: 1, pickupChangeIds: [9] });
     expect(bodies[0]).toMatchObject({ firstName: 'Pat', lastName: 'Example', lastModifiedId: 5 });
   });
@@ -355,7 +358,7 @@ describe('SchoolPassClient.request', () => {
         ? new Response('unauthorized', { status: 401 })
         : new Response('{"ok":1}', { status: 200 });
     };
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const data = await client.get('parent/profile');
     expect(data).toEqual({ ok: 1 });
     // Bootstrapped twice: the initial login and the fallback re-login.
@@ -364,7 +367,7 @@ describe('SchoolPassClient.request', () => {
 
   it('throws SchoolPassApiError with a 403 hint for an admin-only route', async () => {
     const { fetchImpl } = scriptedFetch(() => new Response('forbidden', { status: 403 }));
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const err = (await client.get('SchoolInfo/GetAllSchoolInfo').catch((e: unknown) => e)) as Error & { status?: number; hint?: string };
     expect(err).toBeInstanceOf(SchoolPassApiError);
     expect(err.status).toBe(403);
@@ -381,7 +384,7 @@ describe('SchoolPassClient.healthcheck', () => {
       url.includes('/version')
         ? new Response(JSON.stringify('Host:...,School:SprAPiServer 1183'), { status: 200 })
         : fetchImpl(url, init);
-    const client = new SchoolPassClient({ env, fetchImpl: wrapped });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl: wrapped });
     const health = await client.healthcheck();
     expect(health.reachable).toBe(true);
     expect(health.authenticated).toBe(true);
@@ -393,7 +396,7 @@ describe('SchoolPassClient.healthcheck', () => {
       if (url.includes('/version')) return new Response(JSON.stringify('ok'), { status: 200 });
       return new Response('nope', { status: 401 }); // Auth/users fails
     };
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const health = await client.healthcheck();
     expect(health.reachable).toBe(true);
     expect(health.authenticated).toBe(false);
@@ -405,7 +408,7 @@ describe('SchoolPassClient.healthcheck', () => {
     const page = '<html>' + 'x'.repeat(50_000) + '</html>';
     const wrapped: FetchLike = async (url, init) =>
       url.includes('/version') ? new Response(page, { status: 200 }) : fetchImpl(url, init);
-    const client = new SchoolPassClient({ env, fetchImpl: wrapped });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl: wrapped });
     const health = await client.healthcheck();
     expect(typeof health.version).toBe('string');
     expect((health.version as string).length).toBeLessThanOrEqual(200);
@@ -415,7 +418,7 @@ describe('SchoolPassClient.healthcheck', () => {
     const { fetchImpl } = scriptedFetch(() => new Response('[]', { status: 200 }));
     const wrapped: FetchLike = async (url, init) =>
       url.includes('/version') ? new Response(JSON.stringify({ v: '1.2' }), { status: 200 }) : fetchImpl(url, init);
-    const client = new SchoolPassClient({ env, fetchImpl: wrapped });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl: wrapped });
     expect((await client.healthcheck()).version).toEqual({ v: '1.2' });
   });
 
@@ -423,7 +426,7 @@ describe('SchoolPassClient.healthcheck', () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('ECONNREFUSED');
     });
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const health = await client.healthcheck();
     expect(health.reachable).toBe(false);
     expect(health.authenticated).toBe(false);
@@ -449,7 +452,7 @@ describe('SchoolPassClient — session cache write failure', () => {
     const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const { fetchImpl } = scriptedFetch(() => new Response('{"ok":true}', { status: 200 }));
-      const client = new SchoolPassClient({ fetchImpl, env: cacheEnv });
+      const client = new SchoolPassClient({ ...unpaced, fetchImpl, env: cacheEnv });
       await expect(client.getMemberId()).resolves.toBeTypeOf('number');
       expect(warn).toHaveBeenCalledWith(expect.stringMatching(/could not cache/i));
     } finally {
@@ -492,13 +495,13 @@ describe('SchoolPassClient — session cache hit', () => {
       };
 
       const first = countingFetch();
-      const a = new SchoolPassClient({ fetchImpl: first.fetchImpl, env: cacheEnv });
+      const a = new SchoolPassClient({ ...unpaced, fetchImpl: first.fetchImpl, env: cacheEnv });
       expect(await a.getMemberId()).toBe(5);
       expect(first.logins()).toBe(1);
 
       // A fresh client is a fresh process for these purposes.
       const second = countingFetch();
-      const b = new SchoolPassClient({ fetchImpl: second.fetchImpl, env: cacheEnv });
+      const b = new SchoolPassClient({ ...unpaced, fetchImpl: second.fetchImpl, env: cacheEnv });
       expect(await b.getMemberId()).toBe(5);
       expect(second.logins()).toBe(0);
     } finally {
@@ -517,10 +520,10 @@ describe('SchoolPassClient — session cache hit', () => {
         SCHOOLPASS_SESSION_FILE: join(dir, 'session.json'),
       };
       const first = countingFetch();
-      await new SchoolPassClient({ fetchImpl: first.fetchImpl, env: cacheEnv }).getMemberId();
+      await new SchoolPassClient({ ...unpaced, fetchImpl: first.fetchImpl, env: cacheEnv }).getMemberId();
 
       const second = countingFetch();
-      const b = new SchoolPassClient({ fetchImpl: second.fetchImpl, env: cacheEnv });
+      const b = new SchoolPassClient({ ...unpaced, fetchImpl: second.fetchImpl, env: cacheEnv });
       await expect(b.getMemberId()).resolves.toBe(5);
       expect(second.logins()).toBe(0);
       // The email is not persisted (fleet-audit#1106); a restored identity
@@ -547,9 +550,9 @@ describe('SchoolPassClient — session cache hit', () => {
         SCHOOLPASS_SESSION_FILE: join(dir, 'session.json'),
       };
       const first = countingFetch();
-      await new SchoolPassClient({ fetchImpl: first.fetchImpl, env: cacheEnv }).getMemberId();
+      await new SchoolPassClient({ ...unpaced, fetchImpl: first.fetchImpl, env: cacheEnv }).getMemberId();
       const second = countingFetch();
-      await new SchoolPassClient({ fetchImpl: second.fetchImpl, env: cacheEnv }).getMemberId();
+      await new SchoolPassClient({ ...unpaced, fetchImpl: second.fetchImpl, env: cacheEnv }).getMemberId();
       expect(second.logins()).toBe(1);
     } finally {
       if (prev === undefined) delete process.env.SCHOOLPASS_SESSION_CACHE;
@@ -624,7 +627,7 @@ describe('SchoolPassClient — dead refresh token with a cached session', () => 
     withCacheDir(async (cacheEnv) => {
       seed(cacheEnv, Date.now() - 60_000);
       const s = server(400);
-      const client = new SchoolPassClient({ env: cacheEnv, fetchImpl: s.fetchImpl });
+      const client = new SchoolPassClient({ ...unpaced, env: cacheEnv, fetchImpl: s.fetchImpl });
       await expect(client.get('parent/profile')).resolves.toEqual({ ok: 1 });
       expect(s.logins()).toBe(1);
 
@@ -633,7 +636,7 @@ describe('SchoolPassClient — dead refresh token with a cached session', () => 
       expect(cached?.tokens.refreshToken).toBe('r-new');
       expect(cached?.identity.userId).toBe(5);
 
-      const restarted = new SchoolPassClient({ env: cacheEnv, fetchImpl: s.fetchImpl });
+      const restarted = new SchoolPassClient({ ...unpaced, env: cacheEnv, fetchImpl: s.fetchImpl });
       await expect(restarted.get('parent/profile')).resolves.toEqual({ ok: 1 });
       expect(s.logins()).toBe(1);
     }),
@@ -647,7 +650,7 @@ describe('SchoolPassClient — dead refresh token with a cached session', () => 
       const cache = createSessionCache(resolveConfig(cacheEnv), cacheEnv)!;
 
       const s = server(400);
-      const client = new SchoolPassClient({ env: cacheEnv, fetchImpl: s.fetchImpl });
+      const client = new SchoolPassClient({ ...unpaced, env: cacheEnv, fetchImpl: s.fetchImpl });
       await expect(client.get('parent/profile')).resolves.toEqual({ ok: 1 });
       expect(s.logins()).toBe(1);
       expect(cache.load()?.tokens.refreshToken).toBe('r-new');
@@ -676,7 +679,7 @@ describe('SchoolPassClient — dead refresh token with a cached session', () => 
         });
       };
 
-      const client = new SchoolPassClient({ env: cacheEnv, fetchImpl });
+      const client = new SchoolPassClient({ ...unpaced, env: cacheEnv, fetchImpl });
       await expect(client.get('parent/profile')).rejects.toBeInstanceOf(EdgeBlockedError);
       expect(logins).toBe(0);
       expect(cache.load()?.tokens.refreshToken).toBe('dead-refresh');
@@ -727,7 +730,7 @@ describe('SchoolPassClient — dead refresh token with a cached session', () => 
           : new Response('unauthorized', { status: 401 });
       };
 
-      const client = new SchoolPassClient({ env: cacheEnv, fetchImpl });
+      const client = new SchoolPassClient({ ...unpaced, env: cacheEnv, fetchImpl });
       await expect(client.get('parent/profile')).resolves.toEqual({ ok: 1 });
       expect(logins).toBe(0);
       expect(refreshBodies).toHaveLength(1);
@@ -742,7 +745,7 @@ describe('SchoolPassClient — dead refresh token with a cached session', () => 
     withCacheDir(async (cacheEnv) => {
       seed(cacheEnv, Date.now() - 60_000);
       const s = server(503);
-      const client = new SchoolPassClient({ env: cacheEnv, fetchImpl: s.fetchImpl });
+      const client = new SchoolPassClient({ ...unpaced, env: cacheEnv, fetchImpl: s.fetchImpl });
       await expect(client.get('parent/profile')).rejects.toThrow(/503/);
       expect(s.logins()).toBe(0);
       const cached = createSessionCache(resolveConfig(cacheEnv), cacheEnv)!.load();
@@ -778,7 +781,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
 
   it('does not re-send a rejected password on later calls', async () => {
     const s = rejectingServer(401);
-    const client = new SchoolPassClient({ env, fetchImpl: s.fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl: s.fetchImpl });
     const first = await client.get('parent/profile').catch((e: unknown) => e);
     const second = await client.get('parent/profile').catch((e: unknown) => e);
     const third = await client.get('parent/students').catch((e: unknown) => e);
@@ -791,7 +794,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
 
   it('a 400 latches too', async () => {
     const s = rejectingServer(400);
-    const client = new SchoolPassClient({ env, fetchImpl: s.fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl: s.fetchImpl });
     await client.get('parent/profile').catch(() => undefined);
     await client.get('parent/profile').catch(() => undefined);
     expect(s.attempts()).toBe(1);
@@ -799,7 +802,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
 
   it('the healthcheck does not re-send it either', async () => {
     const s = rejectingServer(401);
-    const client = new SchoolPassClient({ env, fetchImpl: s.fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl: s.fetchImpl });
     const h1 = await client.healthcheck();
     const h2 = await client.healthcheck();
     expect(h1.authenticated).toBe(false);
@@ -810,7 +813,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
 
   it('does NOT latch a transient upstream failure (5xx) — that may be retried', async () => {
     const s = rejectingServer(503);
-    const client = new SchoolPassClient({ env, fetchImpl: s.fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl: s.fetchImpl });
     await client.get('parent/profile').catch(() => undefined);
     s.setStatus(200);
     await expect(client.get('parent/profile')).resolves.toEqual({ ok: 1 });
@@ -839,7 +842,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
       }
       return new Response('{"ok":1}', { status: 200 });
     };
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     const err = await client.get('parent/profile').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(EdgeBlockedError);
     expect((err as Error).message).not.toMatch(/rejected/i);
@@ -854,7 +857,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
   it('clears when the configured credentials change', async () => {
     const s = rejectingServer(401);
     const liveEnv: NodeJS.ProcessEnv = { ...env };
-    const client = new SchoolPassClient({ env: liveEnv, fetchImpl: s.fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env: liveEnv, fetchImpl: s.fetchImpl });
     await client.get('parent/profile').catch(() => undefined);
     s.setStatus(200);
     // Same credentials: still latched, no new attempt.
@@ -869,7 +872,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
   it('stays latched — no attempt, no config error — when the credentials are then removed', async () => {
     const s = rejectingServer(401);
     const liveEnv: NodeJS.ProcessEnv = { ...env };
-    const client = new SchoolPassClient({ env: liveEnv, fetchImpl: s.fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env: liveEnv, fetchImpl: s.fetchImpl });
     const first = await client.get('parent/profile').catch((e: unknown) => e);
     // Unset mid-edit is not "changed": the rejection stands until a complete,
     // different set of credentials is configured.
@@ -898,7 +901,7 @@ describe('SchoolPassClient — rejected credential latch (fleet-audit#959)', () 
       }
       return dataStatus === 200 ? new Response('{"ok":1}', { status: 200 }) : new Response('unauthorized', { status: 401 });
     };
-    const client = new SchoolPassClient({ env, fetchImpl });
+    const client = new SchoolPassClient({ ...unpaced, env, fetchImpl });
     await expect(client.get('parent/profile')).resolves.toEqual({ ok: 1 });
     expect(attempts).toBe(1);
 
