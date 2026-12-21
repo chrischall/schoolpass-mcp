@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0](https://github.com/chrischall/schoolpass-mcp/compare/v1.3.0...v1.4.0) (2026-12-21)
+
+
+### Features
+
+* **drivers:** edit pickup drivers and who gets notifications ([#143](https://github.com/chrischall/schoolpass-mcp/issues/143)) ([56b25d8](https://github.com/chrischall/schoolpass-mcp/commit/56b25d8835bb07ac4d83bcb177f4ef37f759ce97))
+
+
+### Bug Fixes
+
+* **client:** pace requests and back off when the service is rate limiting ([#145](https://github.com/chrischall/schoolpass-mcp/issues/145)) ([621750a](https://github.com/chrischall/schoolpass-mcp/commit/621750ab4c2f8d3da75fca1b91044232d38d392b))
+
 ## [1.3.0](https://github.com/chrischall/schoolpass-mcp/compare/v1.2.0...v1.3.0) (2026-12-16)
 
 
