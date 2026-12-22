@@ -51,6 +51,7 @@
     "access": "public"
   },
   "allowScripts": {
-    "esbuild@0.28.2": true
+    "esbuild": false,
+    "fsevents": false
   }
 }
