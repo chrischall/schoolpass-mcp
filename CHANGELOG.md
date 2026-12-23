@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.1](https://github.com/chrischall/schoolpass-mcp/compare/v1.4.0...v1.4.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** bump @chrischall/mcp-utils to 3.17.1 ([#151](https://github.com/chrischall/schoolpass-mcp/issues/151)) ([490d265](https://github.com/chrischall/schoolpass-mcp/commit/490d2657cee8fd0dde7b45614843de9607c8ca03))
+* **deps:** bump the production-dependencies group with 2 updates ([#147](https://github.com/chrischall/schoolpass-mcp/issues/147)) ([aaa2369](https://github.com/chrischall/schoolpass-mcp/commit/aaa23694949965ec424df5891caa33de1ee62291))
+
 ## [1.4.0](https://github.com/chrischall/schoolpass-mcp/compare/v1.3.0...v1.4.0) (2026-12-21)
 
 
